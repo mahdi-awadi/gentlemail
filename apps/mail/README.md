@@ -2,9 +2,9 @@
 
 Multi-domain webmail, email API and webhooks that run entirely on your own Cloudflare account, built with [RedwoodSDK](https://rwsdk.com). One deployment serves any number of domains, mailboxes and people, for the $5/month Workers Paid plan.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/Softwaiz/gentlemail/tree/main/apps/mail)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mahdi-awadi/gentlemail/tree/work/apps/mail)
 
-Website: https://gentlemail.dev · [Deploy guide](https://gentlemail.dev/docs/deploy/) · [API and webhook docs](https://gentlemail.dev/docs) · Source: https://github.com/Softwaiz/gentlemail
+Website: https://gentlemail.dev · [Deploy guide](https://gentlemail.dev/docs/deploy/) · [API and webhook docs](https://gentlemail.dev/docs) · Source: https://github.com/mahdi-awadi/gentlemail/tree/work
 
 - **Receive**: Email Routing catch-all on your domain → this Worker's `email()` handler → parsed with `postal-mime`
 - **Store**: messages, mailboxes, users and sessions in **D1**; raw `.eml`, attachments and oversized HTML in **R2**
@@ -44,7 +44,7 @@ Your repository keeps GentleMail's history, so a release is one `git pull`. It c
 
 1. Create an empty repository on GitHub (no README), then:
    ```sh
-   git clone https://github.com/Softwaiz/gentlemail my-gentlemail
+   git clone --branch work https://github.com/mahdi-awadi/gentlemail my-gentlemail
    cd my-gentlemail
    git remote rename origin upstream      # where releases come from
    git remote add origin https://github.com/<you>/<your-repository>.git
@@ -58,17 +58,19 @@ Your repository keeps GentleMail's history, so a release is one `git pull`. It c
    pnpm run build
    npx wrangler deploy                            # the Worker, the D1 database and the R2 bucket
    npx wrangler d1 migrations apply DB --remote   # the tables
+   npx wrangler secret put SETTINGS_KEY           # stable random secret for signed list links
    npx wrangler secret put SETUP_TOKEN            # any long random string, used once at /setup
    ```
 4. Commit your `wrangler.jsonc` and push:
    ```sh
    git commit -am "My settings"
-   git push -u origin main
+   git push -u origin work
    ```
 5. So that every push deploys, open your Worker in the Cloudflare dashboard, connect the repository under **Settings → Builds**, and set:
 
    | Setting | Value |
    |---|---|
+   | Production branch | `work` |
    | Root directory | `apps/mail` |
    | Build command | `npm run build` |
    | Deploy command | `npm run deploy` (applies the database migrations, then deploys) |
@@ -77,13 +79,17 @@ Forking on GitHub works the same way, and updates with its **Sync fork** button.
 
 ### Deploy to Cloudflare button
 
-The quickest way to try GentleMail. [Click it](https://deploy.workers.cloudflare.com/?url=https://github.com/Softwaiz/gentlemail/tree/main/apps/mail): Cloudflare copies the app into a new repository on your GitHub account, lets you choose the Worker name, creates the D1 database and the R2 bucket, asks for `SETUP_TOKEN` (any long random string, for example from `openssl rand -hex 32`), then builds and deploys. Every later push to that repository deploys again, with the database migrations applied first. The app sits at the root of that repository, so there's no path to set.
+The quickest way to try GentleMail. [Click it](https://deploy.workers.cloudflare.com/?url=https://github.com/mahdi-awadi/gentlemail/tree/work/apps/mail): Cloudflare copies the app into a new repository on your GitHub account, lets you choose the Worker name, creates the D1 database and the R2 bucket, asks for `SETUP_TOKEN` and `SETTINGS_KEY` (use different random values), then builds and deploys. Every later push to that repository deploys again, with the database migrations applied first. The app sits at the root of that repository, so there's no path to set.
 
 That copy isn't connected to GentleMail's repository: it doesn't follow our releases, and [updating it](#updating) takes more steps.
 
 ### Command line only
 
 Steps 1 to 3 above, without a repository of your own: clone, set the Worker name, deploy. From then on, deploy with `npm run build && npm run deploy` from `apps/mail` (the first time, `npm run deploy` would stop: it applies the migrations before the database exists, and it doesn't build).
+
+### Optional Cloudflare Pages address
+
+Use the [Pages project in this fork](https://github.com/mahdi-awadi/gentlemail/tree/work/apps/pages) after setting up the Worker. Deploy `apps/pages/public` to Pages and bind `MAIL` to your Worker. The Worker owns the D1 database and R2 bucket and receives incoming email. The one-click Worker copy includes only `apps/mail`, so use the full fork for the Pages project.
 
 ## 2. Create the admin account
 Open `https://<your-worker>.<your-subdomain>.workers.dev/setup`, enter your `SETUP_TOKEN` and create the admin account. The setup page works only once.
@@ -137,10 +143,10 @@ Your repository is yours to change. How you pull a release depends on how you in
 
 ### A clone or fork
 
-Your repository shares GentleMail's history. From your clone, with GentleMail as the `upstream` remote (if you don't have it: `git remote add upstream https://github.com/Softwaiz/gentlemail`):
+Your repository shares GentleMail's history. From your clone, with GentleMail as the `upstream` remote (if you don't have it: `git remote add upstream https://github.com/mahdi-awadi/gentlemail`):
 
 ```sh
-git pull --no-rebase upstream main && git push
+git pull --no-rebase upstream work && git push
 ```
 
 Your `wrangler.jsonc` is kept. If a release changes the same lines as you, Git shows a conflict there: keep your values and take the new lines. Once, in the first release after 0.8.1, it can conflict on the whole file if you edited it: see [a conflict in wrangler.jsonc](https://gentlemail.dev/docs/updating/#a-conflict-in-wranglerjsonc). On a fork, **Sync fork** on GitHub does the same without a terminal.
@@ -150,8 +156,8 @@ Your `wrangler.jsonc` is kept. If a release changes the same lines as you, Git s
 It has no history in common with GentleMail, so the first update is settled by hand. Clone your repository, then:
 
 ```sh
-git remote add upstream https://github.com/Softwaiz/gentlemail
-git pull --no-rebase --allow-unrelated-histories -X subtree=apps/mail upstream main
+git remote add upstream https://github.com/mahdi-awadi/gentlemail
+git pull --no-rebase --allow-unrelated-histories -X subtree=apps/mail upstream work
 ```
 
 Git reports every file changed since you deployed as a conflict. Keep GentleMail's version of everything but your settings and anything you changed yourself, then commit and push:
@@ -162,9 +168,9 @@ pnpm install && npm run config:format
 git add -A && git commit --no-edit && git push
 ```
 
-Keeping your `wrangler.jsonc` also leaves out what releases added to it. Compare it with [ours](https://github.com/Softwaiz/gentlemail/blob/main/apps/mail/wrangler.jsonc) and copy any new entry.
+Keeping your `wrangler.jsonc` also leaves out what releases added to it. Compare it with [ours](https://github.com/mahdi-awadi/gentlemail/blob/work/apps/mail/wrangler.jsonc) and copy any new entry.
 
-Later updates merge normally: `git pull --no-rebase -X subtree=apps/mail upstream main && git push`.
+Later updates merge normally: `git pull --no-rebase -X subtree=apps/mail upstream work && git push`.
 
 To stop needing this, move to a clone: follow [Deploy](#1-deploy) with your own `wrangler.jsonc` in `apps/mail` (same Worker name, same database and bucket), skip its step 3, and connect the new repository to your Worker in place of the old one.
 

@@ -27,7 +27,7 @@ Your repository keeps GentleMail's history, so a release is one `git pull`. It c
 
 1. Create an empty repository on GitHub (no README), then:
    ```sh
-   git clone https://github.com/Softwaiz/gentlemail my-gentlemail
+   git clone --branch work https://github.com/mahdi-awadi/gentlemail my-gentlemail
    cd my-gentlemail
    git remote rename origin upstream      # where releases come from
    git remote add origin https://github.com/<you>/<your-repository>.git
@@ -47,12 +47,13 @@ Your repository keeps GentleMail's history, so a release is one `git pull`. It c
 4. Commit your `wrangler.jsonc` and push:
    ```sh
    git commit -am "My settings"
-   git push -u origin main
+   git push -u origin work
    ```
 5. So that every push deploys, open your Worker in the Cloudflare dashboard, connect the repository under **Settings → Builds**, and set:
 
    | Setting | Value |
    |---|---|
+   | Production branch | `work` |
    | Root directory | `apps/mail` |
    | Build command | `npm run build` |
    | Deploy command | `npm run deploy` (applies the database migrations, then deploys) |
@@ -61,13 +62,17 @@ Forking on GitHub works the same way, and updates with its **Sync fork** button.
 
 ### Deploy to Cloudflare button
 
-The quickest way to try GentleMail. [Click it](https://deploy.workers.cloudflare.com/?url=https://github.com/Softwaiz/gentlemail/tree/main/apps/mail): Cloudflare copies the app into a new repository on your GitHub account, lets you choose the Worker name, creates the D1 database and the R2 bucket, asks for `SETUP_TOKEN` and `SETTINGS_KEY` (two different long random strings, for example from `openssl rand -hex 32`), then builds and deploys. Every later push to that repository deploys again, with the database migrations applied first. The app sits at the root of that repository, so there's no path to set.
+The quickest way to try GentleMail. [Click it](https://deploy.workers.cloudflare.com/?url=https://github.com/mahdi-awadi/gentlemail/tree/work/apps/mail): Cloudflare copies the app into a new repository on your GitHub account, lets you choose the Worker name, creates the D1 database and the R2 bucket, asks for `SETUP_TOKEN` and `SETTINGS_KEY` (two different long random strings, for example from `openssl rand -hex 32`), then builds and deploys. Every later push to that repository deploys again, with the database migrations applied first. The app sits at the root of that repository, so there's no path to set.
 
 That copy isn't connected to GentleMail's repository: it doesn't follow our releases, and [updating it](/docs/updating/#a-repository-made-by-the-deploy-button) takes more steps.
 
 ### Command line only
 
 Steps 1 to 3 above, without a repository of your own: clone, set the Worker name, deploy. From then on, deploy with `npm run build && npm run deploy` from `apps/mail` (the first time, `npm run deploy` would stop: it applies the migrations before the database exists, and it doesn't build).
+
+### Optional Cloudflare Pages address
+
+Use the [Pages project in this fork](https://github.com/mahdi-awadi/gentlemail/tree/work/apps/pages) after setting up the Worker. Deploy `apps/pages/public` to Pages and bind `MAIL` to your Worker. The Worker owns the D1 database and R2 bucket and receives incoming email. The one-click Worker copy includes only `apps/mail`, so use the full fork for the Pages project.
 
 ## 2. Create the admin account
 
@@ -89,7 +94,7 @@ Address-specific routing rules (a forward to Gmail, for example) keep priority o
 
 ## 4. Create mailboxes and users
 
-In **Admin → Users → New user**, enter a name. To create a mailbox at the same time, fill in **New mailbox address** with an address on an active domain. You can also choose an existing mailbox.
+In **Admin → Users → New user**, enter a name. To create a mailbox at the same time, fill in **Mailbox address to create** with an address on an active domain. You can also choose an existing mailbox.
 
 - Leave **Login email** blank to sign in with the new mailbox address or the single selected mailbox. Set a password of at least 10 characters.
 - Enter a separate login email to use that address for sign-in. Leave the password blank to send a random password there through Cloudflare. Use an address only the recipient controls. They can change the password under **Security**.

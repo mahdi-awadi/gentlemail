@@ -17,10 +17,10 @@ Your repository is yours to change. How you pull a release depends on how you in
 
 ### A clone or fork
 
-Your repository shares GentleMail's history. From your clone, with GentleMail as the `upstream` remote (if you don't have it: `git remote add upstream https://github.com/Softwaiz/gentlemail`):
+Your repository shares GentleMail's history. From your clone, with GentleMail as the `upstream` remote (if you don't have it: `git remote add upstream https://github.com/mahdi-awadi/gentlemail`):
 
 ```sh
-git pull --no-rebase upstream main && git push
+git pull --no-rebase upstream work && git push
 ```
 
 Your `wrangler.jsonc` is kept. If a release changes the same lines as you, Git shows a conflict there: keep your values and take the new lines. On a fork, **Sync fork** on GitHub does the same without a terminal.
@@ -30,8 +30,8 @@ Your `wrangler.jsonc` is kept. If a release changes the same lines as you, Git s
 It has no history in common with GentleMail, so the first update is settled by hand. Clone your repository, then:
 
 ```sh
-git remote add upstream https://github.com/Softwaiz/gentlemail
-git pull --no-rebase --allow-unrelated-histories -X subtree=apps/mail upstream main
+git remote add upstream https://github.com/mahdi-awadi/gentlemail
+git pull --no-rebase --allow-unrelated-histories -X subtree=apps/mail upstream work
 ```
 
 Git reports every file changed since you deployed as a conflict. Keep GentleMail's version of everything but your settings and anything you changed yourself, then commit and push:
@@ -41,9 +41,9 @@ git checkout --theirs . && git checkout --ours wrangler.jsonc
 git add -A && git commit --no-edit && git push
 ```
 
-Keeping your `wrangler.jsonc` also leaves out what releases added to it. Compare it with [ours](https://github.com/Softwaiz/gentlemail/blob/main/apps/mail/wrangler.jsonc) and copy any new entry.
+Keeping your `wrangler.jsonc` also leaves out what releases added to it. Compare it with [ours](https://github.com/mahdi-awadi/gentlemail/blob/work/apps/mail/wrangler.jsonc) and copy any new entry.
 
-Later updates merge normally: `git pull --no-rebase -X subtree=apps/mail upstream main && git push`.
+Later updates merge normally: `git pull --no-rebase -X subtree=apps/mail upstream work && git push`.
 
 To stop needing this, move to a clone: follow [Deploy](/docs/deploy/#a-clone-in-your-own-repository-recommended) with your own `wrangler.jsonc` in `apps/mail` (same Worker name, same database and bucket), skip its step 3, and connect the new repository to your Worker in place of the old one.
 
@@ -54,11 +54,11 @@ If `wrangler.jsonc` conflicts, keep your own file and put it in the layout of ou
 ```sh
 git checkout --ours wrangler.jsonc
 pnpm install && npm run config:format
-git diff upstream/main -- wrangler.jsonc    # what differs from ours
+git diff upstream/work -- wrangler.jsonc    # what differs from ours
 git add wrangler.jsonc && git commit --no-edit && git push
 ```
 
-That comparison should show only your own settings. If an entry of ours is missing from your file, copy it before you commit. In a repository made by the Deploy button, run the same commands from its root with `npm install`; compare with [our file](https://github.com/Softwaiz/gentlemail/blob/main/apps/mail/wrangler.jsonc) instead.
+That comparison should show only your own settings. If an entry of ours is missing from your file, copy it before you commit. In a repository made by the Deploy button, run the same commands from its root with `npm install`; compare with [our file](https://github.com/mahdi-awadi/gentlemail/blob/work/apps/mail/wrangler.jsonc) instead.
 
 Expect this once, in the first release after 0.8.1, if you edited the file before: that release changed its layout (spaces, line breaks), not its settings.
 

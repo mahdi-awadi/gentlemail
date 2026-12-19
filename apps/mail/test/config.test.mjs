@@ -36,6 +36,13 @@ describe("wrangler.jsonc", { skip: rawConfig.name !== "my-gentlemail" && "not th
     return experimental_patchConfig(copy, patch, false);
   };
 
+  test("provisions mail storage and delivery on Cloudflare", () => {
+    assert.ok(rawConfig.d1_databases.some(db => db.binding === "DB" && db.migrations_dir === "migrations"));
+    assert.ok(rawConfig.r2_buckets.some(bucket => bucket.binding === "MAIL_BUCKET"));
+    assert.ok(rawConfig.send_email.some(binding => binding.name === "EMAIL"));
+    assert.equal(rawConfig.assets.binding, "ASSETS");
+  });
+
   test("is in the layout Wrangler writes (if not: npm run config:format)", () => {
     assert.equal(patched({}), source);
   });
