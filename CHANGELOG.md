@@ -11,7 +11,7 @@ Everything that changed in GentleMail, newest first. This file is the record of 
 ## Unreleased
 
 ### Added
-- Optional Cloudflare Pages hosting through a MAIL service binding to the existing Worker. Deployment links now select this fork’s work branch.
+- Optional Cloudflare Pages hosting through a MAIL service binding to the existing Worker. Deployment links now select this fork’s main branch.
 - Domain admins manage mailboxes and their members within one domain. New users can sign in with a new mailbox address or receive a random password at a separate login email. Users can change passwords under Security.
 - Optional Google sign-in for existing accounts with matching verified email addresses. Two-step verification still applies.
 

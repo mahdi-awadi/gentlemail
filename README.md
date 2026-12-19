@@ -5,7 +5,7 @@
 Open-source, multi-domain webmail, email API and webhooks that run entirely on your own Cloudflare account.
 One deployment serves any number of domains, mailboxes and people for the $5/month Workers Paid plan: no per-seat pricing, no API keys handed to a third party.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mahdi-awadi/gentlemail/tree/work/apps/mail)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/mahdi-awadi/gentlemail/tree/main/apps/mail)
 
 **Website:** https://gentlemail.dev · **Deploy guide:** [This fork](apps/mail/README.md#1-deploy) · **Docs:** https://gentlemail.dev/docs · **[Changelog](CHANGELOG.md)**
 
@@ -42,7 +42,7 @@ One deployment serves any number of domains, mailboxes and people for the $5/mon
 
 **Cloudflare Pages is optional.** Follow the [Pages instructions](apps/pages/README.md) to serve the app through Pages using the same Worker, D1 database and R2 bucket.
 
-1. **Deploy the Worker.** Use the Deploy to Cloudflare button above or [deploy from this fork](apps/mail/README.md#1-deploy) using branch `work` and root directory `apps/mail`. The Worker uses Cloudflare D1 and R2.
+1. **Deploy the Worker.** Use the Deploy to Cloudflare button above or [deploy from this fork](apps/mail/README.md#1-deploy) using branch `main` and root directory `apps/mail`. The Worker uses Cloudflare D1 and R2.
 2. **Claim it.** Open `/setup` on the Worker and create the admin account with your `SETUP_TOKEN`.
 3. **Connect a domain.** Add it in **Admin → Domains** and run the three commands it shows.
 4. **Create mailboxes and users**, then send yourself a test message.
