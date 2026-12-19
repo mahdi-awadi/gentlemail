@@ -161,6 +161,8 @@ The same event can arrive twice: skip `event.id`s you've already handled. Change
 
 <p class="since">Since 0.2.1</p>
 
+The [campaign delivery service](/docs/guides/sending/) is configured on the Worker. The SDK manages subscribers and receives reply events.
+
 `verifyWebhook()` types the `campaign.replied` event (GentleMail 0.11.0 and later), sent when someone replies to a [campaign](/docs/guides/campaigns/), not automatically. Its `data` is a `CampaignReply`: the `campaign` (`id`, `name`), the `subscriber` who replied (`id`, `email`, `first_name`, `last_name`) and the reply's `message` (`id` and its `mailbox`).
 
 ```ts

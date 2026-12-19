@@ -26,8 +26,6 @@ export type Mailbox = {
   logo_link: string;
   logo_position: "left" | "above";
   active: number;
-  /** How its mail goes out (lib/route.ts). */
-  send_via: "cloudflare" | "ses";
   created_at: number;
 };
 
@@ -61,9 +59,6 @@ export type MessageRow = {
   /** A reply to a campaign: the campaign and the subscriber who wrote it. */
   campaign_id?: string | null;
   campaign_subscriber_id?: string | null;
-  /** The route a sent message took, and why it wasn't its mailbox's own (lib/send-errors.ts). */
-  sent_via?: "cloudflare" | "ses" | null;
-  fallback_reason?: string | null;
 };
 
 export type AttachmentRow = {
@@ -122,7 +117,7 @@ export function replyRecipients(
 const mailboxesForUser = (user: User, columns: string) =>
   user.role === "admin"
     ? env.DB.prepare(`SELECT ${columns} FROM mailboxes m ORDER BY m.address`)
-    : env.DB.prepare(`SELECT ${columns} FROM mailboxes m JOIN mailbox_members mm ON mm.mailbox_id = m.id WHERE mm.user_id = ? ORDER BY m.address`).bind(
+    : env.DB.prepare(`SELECT ${columns} FROM mailboxes m JOIN effective_members mm ON mm.mailbox_id = m.id WHERE mm.user_id = ? ORDER BY m.address`).bind(
         user.id,
       );
 
@@ -142,7 +137,7 @@ export async function getMailboxForUser(user: User, mailboxId: string): Promise<
     return env.DB.prepare("SELECT * FROM mailboxes WHERE id = ?").bind(mailboxId).first<Mailbox>();
   }
   return env.DB.prepare(
-    `SELECT m.* FROM mailboxes m JOIN mailbox_members mm ON mm.mailbox_id = m.id
+    `SELECT m.* FROM mailboxes m JOIN effective_members mm ON mm.mailbox_id = m.id
      WHERE m.id = ? AND mm.user_id = ?`,
   )
     .bind(mailboxId, user.id)

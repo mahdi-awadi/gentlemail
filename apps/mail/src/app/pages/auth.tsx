@@ -1,8 +1,8 @@
+import { googleEnabled, finishLogin } from "@/app/google";
 import { env } from "cloudflare:workers";
 import type { RequestInfo } from "rwsdk/worker";
 import {
   CHALLENGE_MAX_ATTEMPTS,
-  createLoginChallenge,
   createSession,
   createUser,
   destroySession,
@@ -27,7 +27,7 @@ export async function LoginPage({ request, ctx }: RequestInfo) {
   if (ctx.user) return redirect("/");
   if ((await userCount()) === 0) return redirect("/setup");
   const u = new URL(request.url);
-  return <LoginView next={u.searchParams.get("next") ?? "/"} err={flashText(u.searchParams.get("err"), ["signin_timeout", "too_many_codes"])} />;
+  return <LoginView google={googleEnabled()} next={u.searchParams.get("next") ?? "/"} err={flashText(u.searchParams.get("err"), ["signin_timeout", "too_many_codes", "google_failed"])} />;
 }
 
 export async function loginAction({ request, response }: RequestInfo) {
@@ -40,14 +40,9 @@ export async function loginAction({ request, response }: RequestInfo) {
     .first<{ id: string; password_hash: string; mfa_enabled_at: number | null }>();
   if (!row || !(await verifyPassword(password, row.password_hash))) {
     response.status = 401;
-    return <LoginView next={next} email={email} err={t({ id: "signin.wrong_credentials", message: "Wrong email or password." })} wrong />;
+    return <LoginView google={googleEnabled()} next={next} email={email} err={t({ id: "signin.wrong_credentials", message: "Wrong email or password." })} wrong />;
   }
-  if (row.mfa_enabled_at) {
-    // Second step: no session until the code is right.
-    return redirect("/login/verify", { "Set-Cookie": await createLoginChallenge(row.id, next, request) });
-  }
-  const cookie = await createSession(row.id, request);
-  return redirect(next, { "Set-Cookie": cookie });
+  return finishLogin(request, row, next);
 }
 
 /* ---------- Second step: code from the authenticator app, or a recovery code ---------- */

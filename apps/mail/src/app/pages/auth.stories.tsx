@@ -21,6 +21,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const SignIn: Story = {};
+export const WithGoogle: Story = { args: { google: true } };
 
 /** Submitting stays on the story: what was typed is never posted. */
 export const NothingIsSent: Story = {

@@ -12,13 +12,12 @@ import { BASE, q, sha256, startWorker } from "./harness.mjs";
 const SETTINGS_KEY = "k".repeat(64);
 let mf, db, request;
 const sent = []; // what the fake Send was given
-let sendFails = false; // the fake Send answers as SES refusing it
+let sendFails = false; // the fake Send answers as a delivery failure
 const ADMIN = "session-pages-admin";
 const CAMPAIGNER = "session-pages-campaigner";
 
 before(async () => {
   const t = Date.now();
-  const ses = JSON.stringify({ region: "eu-west-1", keyEnd: "ABCD", production: true, sendingEnabled: true, max24h: 50000, maxPerSecond: 14, sent24h: 0, checkedAt: t });
   ({ mf, db, request } = await startWorker(
     [
       `INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES ('ua', 'admin@alpha.test', 'Ada', 'x', 'admin', ${t});`,
@@ -27,7 +26,6 @@ before(async () => {
         [ADMIN, "ua"],
         [CAMPAIGNER, "uc"],
       ].map(([s, u]) => `INSERT INTO sessions (id, user_id, expires_at, created_at) VALUES (${q(sha256(s))}, '${u}', ${t + 3600e3}, ${t});`),
-      `INSERT INTO settings (key, value) VALUES ('ses_account', ${q(ses)});`,
       `INSERT INTO senders (id, email, name, domain, status, created_at, updated_at) VALUES ('snd1', 'news@news.example.com', 'Example news', 'news.example.com', 'verified', ${t}, ${t});`,
       `INSERT INTO senders (id, email, name, domain, status, created_at, updated_at) VALUES ('snd2', 'other@news.example.com', '', 'news.example.com', 'pending', ${t}, ${t});`,
       `INSERT INTO lists (id, name, description, confirm, sender_id, created_at, updated_at) VALUES ('open', 'Open list', 'No confirmation', 0, 'snd1', ${t}, ${t});`,
@@ -255,22 +253,6 @@ describe("subscribing", () => {
     assert.equal((await request("/l/missing-list")).status, 404);
   });
 
-  test("while the bounce reports are gone from SES, a list asking for confirmation says it isn't accepting, rather than lose people", async () => {
-    await db.prepare("INSERT INTO settings (key, value) VALUES ('ses_events', ?)").bind(JSON.stringify({ configurationSet: "x", topicArn: "arn:aws:sns:eu-west-1:1:x", endpoint: "https://x.test/hooks/ses", confirmed: true, complete: true, lost: true, setUpAt: 1 })).run();
-    try {
-      const before = sent.length;
-      const closed = await (await request("/l/nosend")).text();
-      const text = /isn't accepting[^<]*|isn’t accepting[^<]*/.exec(closed)?.[0];
-      assert.ok(text);
-      assert.ok((await (await request("/l/conf")).text()).includes(text));
-      await subscribe("conf", { email: "lost@example.com" });
-      assert.deepEqual([await member("lost@example.com", "conf"), sent.length], [null, before]);
-      const admin = await (await request("/lists/conf", { headers: { Cookie: `kb_session=${ADMIN}` } })).text();
-      assert.match(admin, /Bounce reports are missing in Amazon SES/);
-    } finally {
-      await db.prepare("DELETE FROM settings WHERE key = 'ses_events'").run();
-    }
-  });
 
   test("every post from an address counts, even one refused", async () => {
     for (let i = 0; i < 10; i++) assert.equal((await subscribe("open", { email: "not-an-address" }, { ip: "198.51.100.9" })).status, 400);

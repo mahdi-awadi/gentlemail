@@ -1,14 +1,5 @@
+import { env } from "cloudflare:workers";
 import { isBlocked } from "@/lib/do-not-send";
-import { base64, buildMime } from "@/lib/mime";
-import { senderByEmail, sesEvents } from "@/lib/senders";
-import { sendErrorKind } from "@/lib/send-errors";
-import { sesCall, sesCredentials, SesError } from "@/lib/ses";
-
-/*
- * How campaign and confirmation emails leave (PRD 16): one function, so the campaign engine and the public pages
- * don't care how. In production it's Amazon SES (`sendWithSes`, built with senders); tests pass a fake. Never
- * Cloudflare Email Service: campaigns don't go through it.
- */
 
 export type OutgoingMail = {
   from: { address: string; name?: string };
@@ -20,56 +11,67 @@ export type OutgoingMail = {
   text: string;
   /** Our own headers: List-Unsubscribe, List-Unsubscribe-Post, Message-ID… */
   headers?: Record<string, string>;
-  /** The SES configuration set that reports bounces and complaints back. */
-  configurationSet?: string;
 };
 
 export type SendResult =
   | { ok: true; providerId: string }
-  /** throttled: try later; rejected: this address or message won't go; unavailable: SES or the network failed; not_connected: no SES or no verified sender. */
+  /** throttled: try later; rejected: this address or message won't go; unavailable: Cloudflare or the network failed; not_connected: no Cloudflare or no verified sender. */
   | { ok: false; kind: "throttled" | "rejected" | "unavailable" | "not_connected"; message: string };
 
 export type Send = (mail: OutgoingMail) => Promise<SendResult>;
 
-/**
- * Sends one email through Amazon SES (SES v2 SendEmail, Content.Raw: the MIME built in lib/mime.ts, so our headers
- * go out as written). Never throws; it answers:
- * - not_connected: SES isn't connected (or its keys can't be opened), the From address isn't a verified sender,
- *   AWS paused or suspended the account, the MAIL FROM domain isn't verified, or the bounce reports are gone;
- * - rejected: the address is on the do-not-send list, or SES refused this message (MessageRejected, a bad request);
- * - throttled: over SES's rate or quota for now, try later;
- * - unavailable: SES couldn't be reached or failed (5xx).
- * Sent with `mail.configurationSet`, or else the instance's (Campaigns → Settings), so bounces and complaints come
- * back. `providerId` is SES's MessageId; SES replaces our Message-ID header with <MessageId@…amazonses.com>.
- */
-export const sendWithSes: Send = async (mail) => {
-  const fail = (kind: Exclude<SendResult, { ok: true }>["kind"], message: string): SendResult => ({ ok: false, kind, message });
-  let creds;
-  try {
-    creds = await sesCredentials();
-  } catch {
-    return fail("not_connected", "the SES keys can't be opened with this SETTINGS_KEY");
-  }
-  if (!creds) return fail("not_connected", "Amazon SES isn't connected");
-  const sender = await senderByEmail(mail.from.address);
-  if (!sender) return fail("not_connected", `${mail.from.address} isn't a sender`);
-  if (sender.status !== "verified") return fail("not_connected", `${mail.from.address} isn't verified in SES yet`);
-  if (await isBlocked(mail.to)) return fail("rejected", "the address is on the do-not-send list");
+const delivery = () => (env as typeof env & { CAMPAIGN_DELIVERY?: Fetcher }).CAMPAIGN_DELIVERY;
+export const campaignsConfigured = () => !!delivery();
 
-  const events = await sesEvents();
-  // Never a campaign whose bounces and complaints would be lost: it stops until they're set up again.
-  if (events?.lost) return fail("not_connected", "bounce reports are gone from SES: set them up again");
-  const configurationSet = mail.configurationSet ?? (events && events.complete !== false ? events.configurationSet : undefined);
+export const sendCampaign: Send = async (mail) => {
+  const service = delivery();
+  if (!service) return { ok: false, kind: "not_connected", message: "Campaign delivery is not configured" };
+  if (await isBlocked(mail.to)) return { ok: false, kind: "rejected", message: "Address blocked" };
   try {
-    const r = await sesCall<{ MessageId?: string }>(creds, "POST", "/v2/email/outbound-emails", {
-      FromEmailAddress: mail.from.address,
-      Destination: { ToAddresses: [mail.to] },
-      Content: { Raw: { Data: base64(buildMime(mail)) } },
-      ...(configurationSet && { ConfigurationSetName: configurationSet }),
+    const response = await service.fetch("https://campaign.internal/send", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(mail),
+      redirect: "manual",
     });
-    return { ok: true, providerId: r.MessageId ?? "" };
+    if (response.ok) return { ok: true, providerId: response.headers.get("X-Message-ID") || "" };
+    const kind =
+      response.status === 429
+        ? "throttled"
+        : response.status === 422
+          ? "rejected"
+          : [401, 403, 404].includes(response.status)
+            ? "not_connected"
+            : "unavailable";
+    return { ok: false, kind, message: `Delivery service returned ${response.status}` };
+  } catch {
+    return { ok: false, kind: "unavailable", message: "Delivery service unavailable" };
+  }
+};
+
+export const sendConfirmation: Send = async (mail) => {
+  if (await isBlocked(mail.to)) return { ok: false, kind: "rejected", message: "Address blocked" };
+  const active = await env.DB.prepare(
+    `SELECT 1 FROM mailboxes m JOIN domains d
+    ON d.name = substr(m.address, instr(m.address,'@')+1) COLLATE NOCASE
+    WHERE m.address = ? COLLATE NOCASE AND m.active AND d.active`,
+  )
+    .bind(mail.from.address)
+    .first();
+  if (!active) return { ok: false, kind: "not_connected", message: "Select an active mailbox" };
+  try {
+    const result = await env.EMAIL.send({
+      from: { email: mail.from.address, name: mail.from.name || mail.from.address },
+      to: mail.to,
+      subject: mail.subject,
+      text: mail.text,
+      html: mail.html,
+      replyTo: mail.replyTo,
+      headers: mail.headers,
+    });
+    return { ok: true, providerId: result.messageId ?? "" };
   } catch (e) {
-    if (!(e instanceof SesError)) return fail("unavailable", e instanceof Error ? e.message : String(e));
-    return fail(sendErrorKind(e), e.message);
+    const message = e instanceof Error ? e.message : "Delivery failed";
+    return { ok: false, kind: /rate limit|quota/i.test(message) ? "throttled" : "unavailable", message };
   }
 };

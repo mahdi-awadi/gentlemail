@@ -92,6 +92,7 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 }
 
 export type LoginViewProps = {
+  google?: boolean;
   /** Where to go once signed in. */
   next: string;
   /** The email from the last attempt, kept after a wrong password. */
@@ -107,7 +108,7 @@ export type LoginViewProps = {
  * redirect), so the email stays filled in without going into the URL, and the cursor waits
  * in the emptied password field.
  */
-export function LoginView({ next, email, err, wrong }: LoginViewProps) {
+export function LoginView({ google, next, email, err, wrong }: LoginViewProps) {
   return (
     <AuthCard title={t({ id: "signin.title", message: "Sign in" })} err={err}>
       <form method="post" className="grid gap-4">
@@ -140,6 +141,9 @@ export function LoginView({ next, email, err, wrong }: LoginViewProps) {
           {t({ id: "signin.submit", message: "Sign in" })}
         </Button>
       </form>
+      {google && <Button asChild variant="outline" className="mt-3 h-11 w-full">
+        <a href={`/login/google?next=${encodeURIComponent(next)}`}>{t({id:"signin.google",message:"Continue with Google"})}</a>
+      </Button>}
     </AuthCard>
   );
 }

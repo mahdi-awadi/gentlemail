@@ -18,6 +18,7 @@ import { chooseLocale, createI18n, followRequestI18n, isLocale, localeCookie, lo
 
 import { Document } from "@/app/document";
 import { setCommonHeaders } from "@/app/headers";
+import { googleLogin } from "@/app/google";
 import { checkOrigin, cors, redirect, requireSignedIn, requireUser } from "@/app/http";
 import { pageNotFound, requireAdmin, requireCampaigns, requireFolder, requireMailbox, requireRecord, requireThread } from "@/app/access";
 import { AdminMailboxPage, AdminPage } from "@/app/pages/admin";
@@ -34,7 +35,6 @@ import { ConfirmPage, SubscribePage, confirmPost, ThanksPage, UnsubscribePage, s
 import { purgeOldRequests } from "@/lib/list-pages";
 import { purgeRateCounts } from "@/lib/rate-limit";
 import { CampaignPage, CampaignsPage } from "@/app/pages/campaigns";
-import { sesHookHandler } from "@/app/ses-hook";
 import { attachmentHandler, bodyHandler, campaignImageHandler, openHandler, rawHandler, signatureLogoHandler } from "@/app/pages/files";
 import { FolderPage, MailLayout } from "@/app/pages/mail-layout";
 import { ThreadPage } from "@/app/pages/mailbox";
@@ -44,7 +44,6 @@ import { handleInbound } from "@/lib/inbound";
 import { retryDueDeliveries } from "@/lib/webhooks";
 import { rearmCampaigns } from "@/lib/campaign-sender";
 import { purgeOldSpam } from "@/lib/spam";
-import { checkNewDomains } from "@/lib/senders";
 import type { Theme } from "@/lib/theme";
 import {
   apiNotFound,
@@ -90,7 +89,7 @@ followRequestZone(() => zoneFrom(requestInfo.request.headers.get("Cookie")));
 async function home({ ctx }: RequestInfo) {
   const boxes = await listMailboxesForUser(ctx.user!);
   if (boxes.length) return redirect(`/mb/${boxes[0].id}/inbox`);
-  return redirect(ctx.user!.role === "admin" ? "/admin" : "/no-mailbox");
+  return redirect(ctx.user!.role === "admin" ? "/admin" : ctx.user!.managedDomain ? "/domain" : "/no-mailbox");
 }
 
 const app = defineApp([
@@ -131,8 +130,6 @@ const app = defineApp([
   route("/api/v1/lists/:id/subscribers", { get: subscribersHandler, put: putSubscribersHandler }),
   route("/api/v1/lists/:id/subscribers/:subscriber", { get: subscriberHandler, patch: patchSubscriberHandler, delete: deleteSubscriberHandler }),
   route("/api/*", apiNotFound),
-  // Amazon SES's bounces and complaints, posted by SNS and checked by its signature (src/app/ses-hook.ts).
-  route("/hooks/ses", sesHookHandler),
   // MCP for AI assistants (src/app/mcp.ts), and OAuth so they connect by signing in (src/app/pages/oauth.tsx).
   // These answer browser-based assistants too (CORS); they read tokens, never cookies.
   route("/mcp", cors("/mcp", ["GET", "POST"], mcpHandler)),
@@ -143,6 +140,8 @@ const app = defineApp([
   route("/oauth/token", cors("/oauth/token", ["POST"], tokenHandler)),
   route("/oauth/revoke", cors("/oauth/revoke", ["POST"], revokeHandler)),
 
+  route("/login/google", { get: googleLogin }),
+  route("/login/google/callback", { get: googleLogin }),
   render(Document, [
     route("/setup", { get: SetupPage, post: setupAction }),
     route("/login", { get: LoginPage, post: loginAction }),
@@ -174,6 +173,7 @@ const app = defineApp([
     // Pages. Their forms call server functions (src/app/actions), which rwsdk
     // posts to the page URL itself; each function checks access on its own too.
     // Admin's tabs: Domains (also /admin), Users, Mailboxes, then the API tabs, and Updates last.
+    route("/domain", [requireUser, (ri) => ri.ctx.user?.managedDomain ? AdminPage(ri, "mailboxes") : redirect("/")]),
     route("/admin", [requireAdmin, (ri) => AdminPage(ri, "domains")]),
     route("/admin/domains", [requireAdmin, (ri) => AdminPage(ri, "domains")]),
     route("/admin/users", [requireAdmin, (ri) => AdminPage(ri, "users")]),
@@ -186,14 +186,12 @@ const app = defineApp([
     route("/admin/mailboxes/:id", [requireAdmin, requireRecord("mailboxes", "mailbox"), (ri) => AdminMailboxPage(ri, "details")]),
     route("/admin/mailboxes/:id/signature", [requireAdmin, requireRecord("mailboxes", "mailbox"), (ri) => AdminMailboxPage(ri, "signature")]),
     route("/admin/mailboxes/:id/access", [requireAdmin, requireRecord("mailboxes", "mailbox"), (ri) => AdminMailboxPage(ri, "access")]),
-    route("/admin/mailboxes/:id/sending", [requireAdmin, requireRecord("mailboxes", "mailbox"), (ri) => AdminMailboxPage(ri, "sending")]),
     route("/admin/users/:id", [requireAdmin, () => redirect("/admin/users")]),
 
     // Lists people subscribe to: admins, and people an admin gave the Campaigns right.
     route("/lists", [requireCampaigns, ListsPage]),
     route("/lists/:id", [requireCampaigns, requireRecord("lists", "list"), ListPage]),
-    // Campaign settings (Amazon SES): admins only, as the keys are.
-    route("/campaigns/settings", [requireAdmin, (ri) => CampaignSettingsPage(ri, "ses")]),
+    route("/campaigns/settings", [requireAdmin, (ri) => CampaignSettingsPage(ri, "senders")]),
     route("/campaigns/settings/sending", [requireAdmin, (ri) => CampaignSettingsPage(ri, "sending")]),
     route("/campaigns/settings/senders", [requireAdmin, (ri) => CampaignSettingsPage(ri, "senders")]),
     route("/campaigns/settings/do-not-send", [requireAdmin, (ri) => CampaignSettingsPage(ri, "do-not-send")]),
@@ -232,13 +230,12 @@ export default class MailWorker extends WorkerEntrypoint<Env> {
     }
   }
 
-  /** Cron (every minute): retry due webhook deliveries; every 5 minutes, wake campaigns whose next batch is overdue and ask SES about domains it hasn't answered for since it was connected with another account; once an hour, purge old spam, uploads no draft holds, expired sign-in tokens, unclicked list confirmations and old rate counts, and once a day look for a new GentleMail. */
+  /** Cron (every minute): retry due webhook deliveries; every 5 minutes, wake campaigns whose next batch is overdue; once an hour, purge old spam, uploads no draft holds, expired sign-in tokens, unclicked list confirmations and old rate counts, and once a day look for a new GentleMail. */
   async scheduled(controller: ScheduledController) {
     await retryDueDeliveries();
     await purgeDeletedDrafts(controller.scheduledTime);
     if (new Date(controller.scheduledTime).getUTCMinutes() % 5 === 0) {
       await rearmCampaigns(controller.scheduledTime);
-      await checkNewDomains();
     }
     if (new Date(controller.scheduledTime).getUTCMinutes() === 0) {
       await purgeOldSpam();

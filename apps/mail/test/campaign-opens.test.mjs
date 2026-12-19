@@ -89,12 +89,12 @@ async function send(id) {
     db,
     now: () => T0,
     sleep: async () => {},
-    send: async (mail) => (sent.push(mail), { ok: true, providerId: `ses-${sent.length}` }),
+    send: async (mail) => (sent.push(mail), { ok: true, providerId: `provider-${sent.length}` }),
     base: BASE,
     openUrl: async (c) => `${BASE}/o/${await openToken(c)}`,
     unsubscribeUrl: async (c) => `${BASE}/u/${c.subscriberId}`,
     footer: () => ({ reason: "You subscribed.", sender: "Alpha", address: "1 Main Street", unsubscribeLabel: "Unsubscribe", unsubscribeUrl: "#" }),
-    ses: async () => ({ maxPerSecond: 14, remaining24h: 1000 }),
+    limits: async () => ({ maxPerSecond: 14, remaining24h: 1000 }),
   };
   for (let next = T0; next !== null; ) next = (await runBatch(deps, id)).next;
   return sent;

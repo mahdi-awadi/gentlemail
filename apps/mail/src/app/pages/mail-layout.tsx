@@ -118,8 +118,6 @@ export async function MailLayout({ children, requestInfo }: LayoutProps) {
     attachments: !!m.has_attachments,
     count: m.thread_count,
     campaign: m.campaign_name,
-    sentVia: m.sent_via,
-    fellBack: !!m.fallback_reason,
   }));
 
   return (

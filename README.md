@@ -53,7 +53,7 @@ You need a Cloudflare account on Workers Paid and a domain whose DNS is on Cloud
 GentleMail never asks for a Cloudflare API token or account ID: it reaches D1, R2 and Email Service through Worker bindings. [More on why](apps/mail/README.md#gentlemail).
 
 ## What it contacts
-Your mail stays in your account. Once a day GentleMail reads the list of releases on gentlemail.dev to tell admins about new versions (nothing about your instance is sent, and you can turn it off in **Admin → Updates**). Apart from that it contacts only what you set up: your webhooks, Amazon SES if you connect it, and Cloudflare's public DNS when you check a domain. [The full list](https://gentlemail.dev/docs/deploy/#what-gentlemail-contacts).
+Your mail stays in your account. Once a day GentleMail reads the list of releases on gentlemail.dev to tell admins about new versions (nothing about your instance is sent, and you can turn it off in **Admin → Updates**). Apart from that it contacts only what you set up: your webhooks, Google if you enable Google login, your optional campaign delivery service, and Cloudflare's public DNS when you check a domain. [The full list](https://gentlemail.dev/docs/deploy/#what-gentlemail-contacts).
 
 ## Repository
 A small [pnpm workspace](https://pnpm.io/workspaces) monorepo with one app today.

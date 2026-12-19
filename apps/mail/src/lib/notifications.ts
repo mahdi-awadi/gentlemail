@@ -373,7 +373,7 @@ export async function notifyNewMessage(messageId: string) {
             r.mode, r.senders, r.keywords, r.replies,
             (mt.thread_id IS NOT NULL) AS muted, (mm.user_id IS NOT NULL) AS member
      FROM users u
-     LEFT JOIN mailbox_members mm ON mm.user_id = u.id AND mm.mailbox_id = ?1
+     LEFT JOIN effective_members mm ON mm.user_id = u.id AND mm.mailbox_id = ?1
      LEFT JOIN notification_rules r ON r.user_id = u.id AND r.mailbox_id = ?1
      LEFT JOIN notification_prefs p ON p.user_id = u.id
      LEFT JOIN muted_threads mt ON mt.user_id = u.id AND mt.mailbox_id = ?1 AND mt.thread_id = ?2
@@ -432,7 +432,7 @@ export async function notifyNewMessage(messageId: string) {
 async function unreadCounts(ids: string, anyAdmin: boolean) {
   const [members, admin] = await Promise.all([
     env.DB.prepare(
-      `SELECT mm.user_id, COUNT(x.id) AS n FROM mailbox_members mm
+      `SELECT mm.user_id, COUNT(x.id) AS n FROM effective_members mm
        LEFT JOIN messages x ON x.mailbox_id = mm.mailbox_id AND x.folder = 'inbox' AND x.is_read = 0
        WHERE mm.user_id IN (SELECT value FROM json_each(?)) GROUP BY mm.user_id`,
     )

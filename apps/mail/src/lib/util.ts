@@ -13,7 +13,7 @@ export const now = () => Date.now();
 export const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
 /** "a@Example.com" → "example.com". The one definition, shared by the server and the key editor. */
-/** An address with its domain in ASCII (bücher.de → xn--bcher-kva.de), the only form Amazon SES takes. */
+/** An address with its domain in ASCII (bücher.de → xn--bcher-kva.de). */
 export function asciiAddress(address: string): string {
   const at = address.lastIndexOf("@");
   const domain = address.slice(at + 1);

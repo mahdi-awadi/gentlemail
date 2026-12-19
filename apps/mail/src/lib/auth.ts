@@ -6,6 +6,7 @@ export type User = {
   email: string;
   name: string;
   role: "admin" | "member";
+  managedDomain?: string | null;
   /** Two-step verification is on for this user. */
   mfa: boolean;
   /** An admin requires two-step for everyone and this user hasn't set it up: only the Security page is open to them. */
@@ -104,7 +105,7 @@ export async function getUserFromRequest(request: Request): Promise<User | null>
   const token = readCookie(request, COOKIE);
   if (!token) return null;
   const row = await env.DB.prepare(
-    `SELECT u.id, u.email, u.name, u.role, u.language, u.can_campaign AS campaigns, u.mfa_enabled_at IS NOT NULL AS mfa,
+    `SELECT u.id, u.email, u.name, u.role, (SELECT name FROM domains WHERE id=u.managed_domain_id) AS managedDomain, u.language, u.can_campaign AS campaigns, u.mfa_enabled_at IS NOT NULL AS mfa,
        EXISTS (SELECT 1 FROM settings WHERE key = 'require_mfa' AND value = '1') AS required
      FROM sessions s
      JOIN users u ON u.id = s.user_id

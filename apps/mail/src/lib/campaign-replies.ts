@@ -39,7 +39,7 @@ export type ReplyMatch = {
 
 /**
  * The campaign and the person a message answers, if any: first by the tag it was sent to and the sender's address, then
- * by the Message-IDs it replies to (ours, or SES's). Only campaigns whose replies go to this mailbox, and people they were sent to.
+ * by the Message-IDs it replies to (ours, or the provider's). Only campaigns whose replies go to this mailbox, and people they were sent to.
  */
 export async function matchReply(db: D1Database, m: { mailboxId: string; ids: string[]; number: number | null; from: string }): Promise<ReplyMatch | null> {
   const cols = `c.id AS campaignId, c.name AS campaignName, cs.subscriber_id AS subscriberId, s.email, s.first_name AS firstName, s.last_name AS lastName
@@ -52,15 +52,14 @@ export async function matchReply(db: D1Database, m: { mailboxId: string; ids: st
       .first<Omit<ReplyMatch, "fromSubscriber">>();
     if (hit) return { ...hit, fromSubscriber: true };
   }
-  // Then the message it answers: our Message-ID, or the one SES gave it (<its id>@…amazonses.com).
-  const ids = [...new Set(m.ids.filter(Boolean))].slice(0, 40);
+  // Accept full provider IDs and older messages whose provider stored only the local part.
+  const ids = [...new Set(m.ids.filter(Boolean))].slice(0, 32);
   if (ids.length) {
-    const ses = ids.filter((id) => /@[a-z0-9.-]*amazonses\.com$/i.test(id)).map((id) => id.slice(0, id.lastIndexOf("@")));
-    const all = [...ids, ...ses];
+    const providerIds = [...ids, ...ids.filter(id => /@[a-z0-9.-]*amazonses\.com$/i.test(id)).map(id => id.slice(0,id.lastIndexOf("@")))];
     const marks = (n: number) => Array.from({ length: n }, () => "?").join(", ");
     const hit = await db
-      .prepare(`SELECT ${cols} WHERE c.reply_mailbox_id = ? AND (cs.message_id IN (${marks(ids.length)})${ses.length ? ` OR cs.provider_id IN (${marks(ses.length)})` : ""}) LIMIT 1`)
-      .bind(m.mailboxId, ...all)
+      .prepare(`SELECT ${cols} WHERE c.reply_mailbox_id = ? AND (cs.message_id IN (${marks(ids.length)}) OR cs.provider_id IN (${marks(providerIds.length)})) LIMIT 1`)
+      .bind(m.mailboxId, ...ids, ...providerIds)
       .first<Omit<ReplyMatch, "fromSubscriber">>();
     if (hit) return { ...hit, fromSubscriber: hit.email.toLowerCase() === m.from.trim().toLowerCase() };
   }

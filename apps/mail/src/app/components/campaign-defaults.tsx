@@ -51,7 +51,7 @@ export function CampaignDefaultsSection({ value, languages }: { value: CampaignD
           </Field>
         </div>
         <p className="text-xs text-muted-foreground">
-          {t({ id: "campaign_settings.ses_limits", message: "Amazon SES's own limits (its sending rate and 24-hour quota) are respected on top of these." })}
+          {t({ id: "campaign_settings.delivery_limits", message: "The delivery service can also limit the sending rate." })}
         </p>
       </ActionForm>
     </Section>

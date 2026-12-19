@@ -439,13 +439,7 @@ describe("writing", () => {
     // With both, it is.
     await call("saveCampaignAction", [editorForm(id)]);
     await call("saveCampaignSettingsAction", [form({ postal_address: "1 Main St, Paris", batch_size: "50", interval_minutes: "15", max_batch: "100", min_interval: "1", language: "en" })], ADMIN);
-    // And Amazon SES connected, which campaigns are sent through.
-    assert.match(await (await page(`/campaigns/${id}`, CAMPAIGNER)).text(), /connects Amazon SES/);
-    await db
-      .prepare("INSERT INTO settings (key, value) VALUES ('ses_account', ?)")
-      .bind(JSON.stringify({ region: "eu-west-1", keyEnd: "TEST", production: true, sendingEnabled: true, max24h: 50000, maxPerSecond: 14, sent24h: 0, checkedAt: 0 }))
-      .run();
-    assert.match(await (await page(`/campaigns/${id}`, CAMPAIGNER)).text(), /Ready to send/);
+    assert.match(await (await page(`/campaigns/${id}`, CAMPAIGNER)).text(), /CAMPAIGN_DELIVERY/);
   });
 
   test("a campaign's pace can't be faster than the admins' limits", async () => {

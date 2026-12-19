@@ -1,9 +1,9 @@
 ---
 title: Campaigns
-description: Writing a campaign to your lists, with variables, language versions and templates, who it reaches, sending it a few at a time through Amazon SES, its progress and replies, and the settings admins choose (postal address, pace).
+description: Writing a campaign to your lists, with variables, language versions and templates, who it reaches, sending it a few at a time through the delivery service, its progress and replies, and the settings admins choose (postal address, pace).
 ---
 
-A **campaign** is one email, written once and sent to one or more [lists](/docs/guides/lists/). A newsletter issue, a release announcement and an invitation are all campaigns. They go out through your [Amazon SES account](/docs/guides/sending/), never through Cloudflare, a few at a time, and replies come back to a mailbox you choose.
+A **campaign** is one email, written once and sent to one or more [lists](/docs/guides/lists/). A newsletter issue, a release announcement and an invitation are all campaigns. They go out through your [campaign delivery service](/docs/guides/sending/), never through Cloudflare, a few at a time, and replies come back to a mailbox you choose.
 
 **Campaigns** is in the sidebar's Campaigns group, between Lists and Settings, for admins and people with the **Lists and campaigns** right.
 
@@ -16,7 +16,7 @@ A **campaign** is one email, written once and sent to one or more [lists](/docs/
 - **Header image**: optional, an image shown above the message, full width. **Choose an image** picks a PNG, JPEG, GIF or WebP file of up to 2 MB from your computer; it's saved at once and shown in the editor, with **Replace** and **Remove**. GentleMail keeps it in its own storage (the R2 bucket) and serves it at a public address (`/campaign-image/…`), since people read your email without signing in to GentleMail; that address shows only the image. **Duplicate** gives the new draft its own copy. Once a campaign has started its image can't change, and it stays available even if the campaign is deleted later, so emails already delivered keep it.
 - **Track opens**: off by default. See [Opens](#opens).
 - **Lists**: one or more. The editor shows how many people that is (see [Who gets it](#who-gets-it)). **Only people where…** narrows it to people whose details match (see [Segments](#segments-only-people-where)).
-- **From**: a sender verified in Amazon SES, or **None** while you don't know yet. If a chosen sender stops being verified, the draft still saves and shows it as not verified; the campaign can't be sent until you choose another.
+- **From** is an active mailbox you can open. Choose **None** to decide later.
 - **Replies go to**: a mailbox. There's no default, and only mailboxes you can open are offered. Replies land there, whatever address the campaign is sent from.
 - **Pace**: leave it empty for the instance's default, or go slower (see [Pace](#pace)). Each of its two fields can stay empty on its own: that one is the default.
 
@@ -89,29 +89,29 @@ Every campaign ends with a footer, in the subscriber's language: "You're receivi
 
 ### Pace
 
-A campaign goes out in batches: so many people, then a wait. A campaign can be set slower than the default, never faster than the limits. Amazon SES's own sending rate and 24-hour quota are respected on top of them: within a batch, emails are spaced to SES's rate per second, and when the day's quota is used up the next batch waits an hour. GentleMail asks SES for its quota before every batch; if SES can't be reached then, what campaigns sent since its last answer counts against it.
+Campaigns use the configured batch size and interval. The delivery service can request a delay by returning HTTP 429.
 
 ## Sending
 
 **Send…** (once **Before it can be sent** is empty) opens three steps:
 
-1. **Test**: send the campaign to yourself or up to five addresses, through Amazon SES, with "[Test]" before the subject and the default version. A test has no unsubscribe link in its headers, so mail apps don't offer to unsubscribe from it. Optional.
+1. **Test**: send the campaign to yourself or up to five addresses, through the delivery service, with "[Test]" before the subject and the default version. A test has no unsubscribe link in its headers, so mail apps don't offer to unsubscribe from it. Optional.
 2. **When**: now, or a date and time.
 3. **Send**: how many people, the pace, and around when the last ones get it. **Send to 1,240 people** (or **Schedule**) starts it.
 
-From then on the campaign can't be edited. Each email is sent through Amazon SES, never through Cloudflare, with:
+From then on the campaign can't be edited. Each email is sent through the delivery service, never through Cloudflare, with:
 
 - the person's version, their details in the variables, and the footer;
 - a `List-Unsubscribe` header with one-click unsubscribe (`List-Unsubscribe-Post`), which Gmail and Yahoo ask of bulk senders;
 - its own `Message-ID`, and a Reply-To that is the reply mailbox's address tagged with the campaign's number: `hello+c42@example.com` (see [Replies](#replies)).
 
-Everyone who was on the lists when it started is in line. Someone who unsubscribes, bounces or is put on the do-not-send list before their turn is skipped. Nobody gets the same campaign twice: if sending is interrupted between handing an email to SES and recording it, that person is counted as **Not sure it went** and never sent it again.
+Everyone who was on the lists when it started is in line. Someone who unsubscribes, bounces or is put on the do-not-send list before their turn is skipped. Nobody gets the same campaign twice: if sending is interrupted between handing an email to the delivery service and recording it, that person is counted as **Not sure it went** and never sent it again.
 
-**Pause** stops after the batch going out; **Resume** carries on. A scheduled campaign paused before its time goes back to waiting for that time when resumed. If a campaign's next batch is more than 10 minutes late (after an outage, for example), GentleMail starts it again by itself within 5 minutes. **⋮ → Cancel sending…** (confirmed) stops it for good: those still waiting don't get it. A campaign also pauses by itself when it can't go on (SES isn't connected or paused by AWS, the sender is no longer verified, the postal address or the `SETTINGS_KEY` secret is missing), and says why above its progress; **Resume** once it's fixed.
+**Pause** stops after the batch going out; **Resume** carries on. A scheduled campaign paused before its time goes back to waiting for that time when resumed. If a campaign's next batch is more than 10 minutes late (after an outage, for example), GentleMail starts it again by itself within 5 minutes. **⋮ → Cancel sending…** (confirmed) stops it for good: those still waiting don't get it. A campaign also pauses by itself when it can't go on (the delivery service is unavailable, the sender is no longer verified, the postal address or the `SETTINGS_KEY` secret is missing), and says why above its progress; **Resume** once it's fixed.
 
 ### Progress
 
-A campaign that has started shows how many were sent out of how many, and what didn't go: **Waiting**, **Failed** (SES refused the address), **Skipped**, **Not sure it went**, the people who **unsubscribed since** it started, **Replies**, and, for a campaign that tracks them, **Opened** with the share of those sent (see [Opens](#opens)). With several languages, how far each version is. While sending: when the next batch goes and around when the last ones will.
+A campaign that has started shows how many were sent out of how many, and what didn't go: **Waiting**, **Failed** (the delivery service refused the address), **Skipped**, **Not sure it went**, the people who **unsubscribed since** it started, **Replies**, and, for a campaign that tracks them, **Opened** with the share of those sent (see [Opens](#opens)). With several languages, how far each version is. While sending: when the next batch goes and around when the last ones will.
 
 ## Opens
 

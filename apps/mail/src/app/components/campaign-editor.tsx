@@ -477,7 +477,7 @@ export function CampaignEditor(p: CampaignEditorProps) {
             <div className="grid gap-4">
               <Field
                 label={t({ id: "campaigns.sender", message: "From" })}
-                hint={p.senders.some((o) => o.value !== "none") ? undefined : t({ id: "campaigns.no_senders", message: "No verified sender yet: an admin adds one in Campaigns → Settings." })}
+                hint={p.senders.some((o) => o.value !== "none") ? undefined : t({ id: "campaigns.no_senders", message: "Ask an admin to give you access to an active mailbox." })}
               >
                 <FormSelect name="sender_id" options={p.senders} defaultValue={p.campaign.senderId ?? undefined} required={false} disabled={ro} placeholder={t({ id: "campaigns.choose_sender", message: "Choose a sender" })} aria-label={t({ id: "campaigns.sender", message: "From" })} />
               </Field>

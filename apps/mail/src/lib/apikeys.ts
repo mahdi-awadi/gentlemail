@@ -239,7 +239,7 @@ async function connectionFor(token: string): Promise<{ key: ApiKeyRow; admin: bo
 }
 
 /** The mailboxes a person can open (SQL; `user` is a bind or a column). */
-const memberMailboxesSql = (user = "?") => `SELECT mailbox_id FROM mailbox_members WHERE user_id = ${user}`;
+const memberMailboxesSql = (user = "?") => `SELECT mailbox_id FROM effective_members WHERE user_id = ${user}`;
 
 /**
  * SQL for a FROM clause: mailboxes `b`, each with the grants `g` of key `key`

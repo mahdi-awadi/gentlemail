@@ -1,7 +1,6 @@
 /*
  * How fast a campaign goes out (PRD 16, decision 4): a batch of people, then a wait. Admins set the instance's
- * default and the limits no campaign may pass; a campaign may go slower, never faster. Amazon SES's own limits (its
- * per-second rate and 24-hour quota) come on top, at send time. Pure, so the tests run it directly.
+ * default and the limits no campaign may pass; a campaign may go slower, never faster. The delivery service can further limit throughput. Pure, so the tests run it directly.
  */
 
 export type Pace = { batchSize: number; intervalMinutes: number };

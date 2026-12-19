@@ -1,8 +1,9 @@
+import { domainMembers } from "@/lib/domain-members";
 import { env } from "cloudflare:workers";
 import { Plus } from "lucide-react";
 import type { RequestInfo } from "rwsdk/worker";
 import {
-  createDomain,
+  createDomain, createMailbox,
   createUserAction,
   deleteUserAction,
   updateUserAction,
@@ -28,18 +29,16 @@ import { AdminTabs, adminSub, adminTabs } from "@/app/pages/developers";
 import { BottomBar, TabHeading, itemCard, tableCard } from "@/app/components/bottom-bar";
 import { CheckList } from "@/app/components/check-list";
 import { type AdminMailboxTab, AdminMailboxTabs, MailboxAccessView, MailboxDetailsView, MailboxSignatureView, type MailboxUser } from "@/app/pages/admin-mailbox-views";
-import { NewMailbox } from "@/app/components/new-mailbox";
-import { MailboxRouteSection } from "@/app/components/mailbox-route";
 import { EmptyState, NoDomainArt, NoMailboxArt } from "@/app/components/empty-state";
 import { type Mailbox, domainOf } from "@/lib/db";
-import { mailboxSending, sesFallbacks, sesReadiness } from "@/lib/route";
 import { t } from "@lingui/core/macro";
 
-type UserRow = { id: string; email: string; name: string; role: string; created_at: number; mfa_enabled_at: number | null; can_campaign: number };
+type UserRow = { managed_domain_id: string | null; id: string; email: string; name: string; role: string; created_at: number; mfa_enabled_at: number | null; can_campaign: number };
 
 /** Called while rendering, so the names are in the reader's language. */
 const roles = () => [
   { value: "member", label: t({ id: "admin.member", message: "Member" }), hint: "" },
+  { value: "domain", label: t({ id: "admin.domainAdmin", message: "Domain admin" }), hint: "" },
   { value: "admin", label: t({ id: "admin.admin", message: "Admin" }), hint: "" },
 ];
 
@@ -50,24 +49,23 @@ export type AdminSection = "domains" | "users" | "mailboxes" | "updates";
 
 export async function AdminPage({ ctx }: RequestInfo, section: AdminSection = "domains") {
   const user = ctx.user!;
-  const [{ results: mailboxes }, { results: users }, { results: members }, domains, mfaRequired, updateCheck, { tabs }, ses] = await Promise.all([
+  const scope = user.managedDomain ?? null;
+  const [{ results: mailboxes }, { results: users }, { results: members }, domains, mfaRequired, updateCheck, { tabs }] = await Promise.all([
     env.DB.prepare(
       `SELECT m.*,
         (SELECT COUNT(*) FROM messages x WHERE x.mailbox_id = m.id) AS total,
-        (SELECT GROUP_CONCAT(u.name, ', ') FROM mailbox_members mm JOIN users u ON u.id = mm.user_id WHERE mm.mailbox_id = m.id) AS member_names,
-        (SELECT MAX(s.status = 'verified') FROM senders s WHERE s.domain = substr(m.address, instr(m.address, '@') + 1) COLLATE NOCASE) AS ses_ready
-       FROM mailboxes m ORDER BY m.address`,
-    ).all<Mailbox & { total: number; member_names: string | null; ses_ready: number | null }>(),
-    env.DB.prepare("SELECT id, email, name, role, created_at, mfa_enabled_at, can_campaign FROM users ORDER BY created_at").all<UserRow>(),
-    env.DB.prepare("SELECT mailbox_id, user_id FROM mailbox_members").all<{ mailbox_id: string; user_id: string }>(),
+        (SELECT GROUP_CONCAT(u.name, ', ') FROM effective_members mm JOIN users u ON u.id = mm.user_id WHERE mm.mailbox_id = m.id) AS member_names
+       FROM mailboxes m WHERE ?1 IS NULL OR substr(m.address,instr(m.address,'@')+1)=?1 COLLATE NOCASE ORDER BY m.address`,
+    ).bind(scope).all<Mailbox & { total: number; member_names: string | null }>(),
+    env.DB.prepare("SELECT id, email, name, role, created_at, mfa_enabled_at, can_campaign, managed_domain_id FROM users WHERE ? IS NULL ORDER BY created_at").bind(scope).all<UserRow>(),
+    env.DB.prepare("SELECT mailbox_id, user_id FROM mailbox_members WHERE ? IS NULL").bind(scope).all<{ mailbox_id: string; user_id: string }>(),
     listDomainsWithCounts(),
     isMfaRequired(),
     isUpdateCheckOn(),
-    adminTabs(section),
-    sesReadiness(),
+    scope ? {tabs: []} : adminTabs(section),
   ]);
-  const usable = domains.filter((d) => d.active);
-  const memberUsers = users.filter((u) => u.role !== "admin");
+  const usable = domains.filter((d) => d.active && (!scope || scope === d.name));
+  const memberUsers = users.filter((u) => u.role !== "admin" && !u.managed_domain_id);
   const mailboxItems = mailboxes.map((m) => ({ value: m.id, label: m.address, sub: m.display_name }));
   const accessOf = (uid: string) => new Set(members.filter((x) => x.user_id === uid).map((x) => x.mailbox_id));
 
@@ -79,21 +77,32 @@ export async function AdminPage({ ctx }: RequestInfo, section: AdminSection = "d
           <Input name="name" defaultValue={u?.name} required autoFocus />
         </Field>
         <Field label={t({ id: "admin.login_email", message: "Login email" })}>
-          <Input name="email" type="email" defaultValue={u?.email} required />
+          <Input name="email" type="email" defaultValue={u?.email} required={!!u} />
         </Field>
         <Field
           label={u ? t({ id: "admin.new_password", message: "New password" }) : t({ id: "admin.password", message: "Password" })}
-          hint={u ? t({ id: "admin.password_keep", message: "Leave empty to keep the current one." }) : t({ id: "admin.password_min", message: "At least 10 characters." })}
+          hint={u ? t({ id: "admin.password_keep", message: "Leave empty to keep the current one." }) : t({id:"admin.autoPassword",message:"Use at least 10 characters or leave blank to email a random password to a separate login email."})}
         >
-          <PasswordInput name="password" minLength={10} required={!u} autoComplete="new-password" />
+          <PasswordInput name="password" minLength={10} autoComplete="new-password" />
         </Field>
+        {!u && <Field label={t({id:"admin.newAddress",message:"Mailbox address to create"})}
+          hint={t({id:"admin.useAddress",message:"Without a login email, the mailbox address becomes the login."})}>
+          <Input type="email" name="address" required={!!scope} placeholder={`name@${scope || usable[0]?.name || "example.com"}`} />
+        </Field>}
+        {!scope && <>
         <Field label={t({ id: "admin.role", message: "Role" })} hint={u?.id === user.id ? t({ id: "admin.role_own", message: "You can't change your own role." }) : t({ id: "admin.role_hint", message: "Admins manage everything." })}>
-          <FormSelect name="role" options={roles()} defaultValue={u?.role ?? "member"} disabled={u?.id === user.id} aria-label={t({ id: "admin.role", message: "Role" })} />
+          <FormSelect name="role" options={roles()} defaultValue={u?.managed_domain_id ? "domain" : u?.role ?? "member"} disabled={u?.id === user.id} aria-label={t({ id: "admin.role", message: "Role" })} />
         </Field>
+        <Field label={t({id:"admin.managedDomain",message:"Domain for domain admins"})}
+          hint={t({id:"admin.scopeHint",message:"Domain admins can open and manage every mailbox on this domain only. Member and campaign selections do not apply."})}>
+          <FormSelect name="managed_domain_id" options={[{value:"none",label:t({id:"admin.pick_domain",message:"Pick a domain."})},...usable.map(d=>({value:d.id,label:d.name}))]} defaultValue={u?.managed_domain_id || "none"} />
+        </Field>
+        </>}
       </div>
+      {!scope && <>
       <div className="grid gap-1.5">
         <span className="text-sm font-medium">{t({ id: "admin.mailboxes_they_can_open", message: "Mailboxes they can open" })}</span>
-        <span className="-mt-1 text-xs text-muted-foreground">{t({ id: "admin.only_applies_members_admins", message: "Only applies to members. Admins open every mailbox." })}</span>
+        <span className="-mt-1 text-xs text-muted-foreground">{t({ id: "admin.only_applies_members_admins", message: "Members can open the selected mailboxes. Admins can open every mailbox." })}</span>
         <CheckList name="mailboxes" items={mailboxItems} checked={u ? accessOf(u.id) : new Set()} empty={t({ id: "admin.no_mailboxes_yet", message: "No mailboxes yet." })} />
       </div>
       <label className="flex cursor-pointer items-start gap-3 rounded-md border p-3 text-sm">
@@ -105,6 +114,7 @@ export async function AdminPage({ ctx }: RequestInfo, section: AdminSection = "d
           </span>
         </span>
       </label>
+      </>}
     </>
   );
 
@@ -134,7 +144,7 @@ export async function AdminPage({ ctx }: RequestInfo, section: AdminSection = "d
         </Button>
       }
       title={t({ id: "admin.new_user", message: "New user" })}
-      description={t({ id: "admin.they_sign_email_password", message: "They sign in with this email and password." })}
+      description={t({ id: "admin.they_sign_email_password", message: "Create a mailbox or assign an existing one. A separate login email is optional." })}
       action={createUserAction}
       submitLabel={t({ id: "admin.add_user", message: "Add user" })}
       wide
@@ -143,13 +153,67 @@ export async function AdminPage({ ctx }: RequestInfo, section: AdminSection = "d
     </FormDialog>
   );
   const newMailbox = (
-    <NewMailbox 
-      domains={usable.map((d) => ({ name: d.name, ready: ses.ready.has(d.name.toLowerCase()) }))}
-      members={memberUsers.map(({ id, name, email }) => ({ id, name, email }))}
-      taken={mailboxes.map((m) => m.address)}
-      connected={ses.connected}
-    />
+    <FormDialog
+      trigger={
+        <Button disabled={!usable.length}>
+          <Plus /> {t({ id: "admin.new_mailbox", message: "New mailbox" })}
+        </Button>
+      }
+      title={t({ id: "admin.new_mailbox", message: "New mailbox" })}
+      description={t({ id: "admin.mail_address_shows_up", message: "Mail to this address shows up here as soon as it's created." })}
+      action={createMailbox}
+      submitLabel={t({ id: "admin.create_mailbox", message: "Create mailbox" })}
+      wide
+    >
+      <div className="grid gap-1.5">
+        <span className="text-sm font-medium">{t({ id: "admin.address", message: "Address" })}</span>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+          <Input name="local" placeholder={t({ id: "admin.hello", message: "hello" })} required pattern="[A-Za-z0-9._+\-]+" aria-label={t({ id: "admin.name_before", message: "Name before the @" })} autoFocus />
+          <span className="text-muted-foreground">@</span>
+          <FormSelect
+            name="domain"
+            aria-label={t({ id: "admin.domain", message: "Domain" })}
+            options={usable.map((d) => ({ value: d.name, label: d.name }))}
+            defaultValue={usable[0]?.name}
+          />
+        </div>
+      </div>
+      <Field label={t({ id: "admin.sender_name", message: "Sender name" })} hint={t({ id: "admin.recipients_see_next_address", message: "Recipients see it next to the address." })}>
+        <Input name="display_name" placeholder={t({ id: "admin.acme_support", message: "Acme Support" })} required />
+      </Field>
+      {!scope && <div className="grid gap-1.5">
+        <span className="text-sm font-medium">{t({ id: "admin.who_can_use", message: "Who can use it" })}</span>
+        <span className="-mt-1 text-xs text-muted-foreground">{t({ id: "admin.admins_always_can", message: "Admins always can." })}</span>
+        <CheckList
+          name="members"
+          items={memberUsers.map((u) => ({ value: u.id, label: u.name, sub: u.email }))}
+          checked={new Set()}
+          empty={t({ id: "admin.no_members_yet_only", message: "No members yet. Only admins will see it." })}
+        />
+      </div>}
+    </FormDialog>
   );
+
+  if (scope) {
+    const assignments = await domainMembers(scope);
+    const people = [...new Map(assignments.map(({mailbox_id,...person}) => [person.id,person])).values()];
+    return (
+    <Shell user={user} folder="admin">
+      <PageHeader title={scope}><div className="flex flex-wrap gap-2">{newUser}{newMailbox}</div></PageHeader>
+      <div className="grid gap-6">
+        {mailboxes.map(m => <details key={m.id} className="rounded-lg border p-4">
+          <summary className="cursor-pointer font-medium">{m.address}</summary>
+          <div className="mt-3 grid gap-3">
+          <a className="font-medium underline" href={`/mb/${m.id}/inbox`}>{t({id:"admin.open_inbox",message:"Open inbox"})}</a>
+          <MailboxDetailsView id={m.id} address={m.address} name={m.display_name} active={!!m.active} />
+          <MailboxSignatureView id={m.id} look={signatureLook(m,logoUrl(m))} />
+          <MailboxAccessView id={m.id} users={people.map(person => ({...person,member:Number(assignments.some(x => x.id===person.id && x.mailbox_id===m.id))}))} />
+          </div>
+        </details>)}
+      </div>
+    </Shell>
+  );
+  }
 
   return (
     <Shell user={user} folder="admin">
@@ -180,7 +244,7 @@ export async function AdminPage({ ctx }: RequestInfo, section: AdminSection = "d
           <div id="users" className="min-w-0">
             <TabHeading
               title={t({ id: "admin.users", message: "Users" })}
-              description={t({ id: "admin.members_only_see_mailboxes", message: "Members only see the mailboxes you give them. Admins see every mailbox." })}
+              description={t({ id: "admin.members_only_see_mailboxes", message: "Members see assigned mailboxes. Domain admins see their domain and admins see every mailbox." })}
               action={newUser}
             />
             {mfaRequired || user.mfa ? (
@@ -231,12 +295,12 @@ export async function AdminPage({ ctx }: RequestInfo, section: AdminSection = "d
                         </TableCell>
                         <TableCell>{u.email}</TableCell>
                         <TableCell>
-                          <StatusBadge on={u.role === "admin"} onLabel={t({ id: "admin.admin", message: "Admin" })} offLabel={t({ id: "admin.member", message: "Member" })} />
+                          <StatusBadge on={u.role === "admin"} onLabel={t({ id: "admin.admin", message: "Admin" })} offLabel={u.managed_domain_id ? t({id:"admin.domainAdmin",message:"Domain admin"}) : t({ id: "admin.member", message: "Member" })} />
                         </TableCell>
                         <TableCell>
                           <StatusBadge on={!!u.mfa_enabled_at} onLabel={t({ id: "admin.on", message: "On" })} offLabel={t({ id: "admin.off", message: "Off" })} />
                         </TableCell>
-                        <TableCell className="text-muted-foreground">{u.role === "admin" ? t({ id: "admin.all", message: "All" }) : access.size}</TableCell>
+                        <TableCell className="text-muted-foreground">{u.role === "admin" ? t({ id: "admin.all", message: "All" }) : u.managed_domain_id ? domains.find(d=>d.id===u.managed_domain_id)?.name : access.size}</TableCell>
                         <TableCell className="text-right whitespace-nowrap">
                           <FormDialog
                             trigger={
@@ -319,7 +383,6 @@ export async function AdminPage({ ctx }: RequestInfo, section: AdminSection = "d
                       <TableHead>{t({ id: "admin.address", message: "Address" })}</TableHead>
                       <TableHead>{t({ id: "admin.sender_name", message: "Sender name" })}</TableHead>
                       <TableHead>{t({ id: "admin.access", message: "Access" })}</TableHead>
-                      <TableHead>{t({ id: "route.sends_through", message: "Sends through" })}</TableHead>
                       <TableHead className="text-right">{t({ id: "admin.messages", message: "Messages" })}</TableHead>
                       <TableHead>{t({ id: "admin.status", message: "Status" })}</TableHead>
                       <TableHead />
@@ -335,12 +398,6 @@ export async function AdminPage({ ctx }: RequestInfo, section: AdminSection = "d
                         </TableCell>
                         <TableCell>{m.display_name}</TableCell>
                         <TableCell className="max-w-64 truncate text-muted-foreground">{m.member_names || t({ id: "admin.admins_only", message: "Admins only" })}</TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          <a href={`/admin/mailboxes/${m.id}/sending`} className="hover:underline">
-                            {m.send_via === "ses" ? "Amazon SES" : "Cloudflare"}
-                            {m.send_via === "ses" && !m.ses_ready && <span className="block text-xs text-muted-foreground">{t({ id: "senders.status_pending", message: "Waiting for DNS" })}</span>}
-                          </a>
-                        </TableCell>
                         <TableCell className="text-right tabular-nums">{m.total}</TableCell>
                         <TableCell>
                           <StatusBadge on={!!m.active} />
@@ -384,7 +441,7 @@ export async function AdminMailboxPage(ri: RequestInfo, tab: AdminMailboxTab) {
   const name = domainOf(mailbox.address);
   const [domain, members] = await Promise.all([
     env.DB.prepare("SELECT id FROM domains WHERE name = ?").bind(name).first<{ id: string }>(),
-    env.DB.prepare("SELECT COUNT(*) AS n FROM mailbox_members mm JOIN users u ON u.id = mm.user_id WHERE mm.mailbox_id = ? AND u.role != 'admin'").bind(mailbox.id).first<{ n: number }>(),
+    env.DB.prepare("SELECT COUNT(*) AS n FROM effective_members mm JOIN users u ON u.id = mm.user_id WHERE mm.mailbox_id = ? AND u.role != 'admin'").bind(mailbox.id).first<{ n: number }>(),
   ]);
 
   let body: React.ReactNode;
@@ -392,32 +449,21 @@ export async function AdminMailboxPage(ri: RequestInfo, tab: AdminMailboxTab) {
     body = <MailboxSignatureView id={mailbox.id} look={signatureLook(mailbox, logoUrl(mailbox))} />;
   } else if (tab === "access") {
     const { results: users } = await env.DB.prepare(
-      `SELECT u.id, u.name, u.email, u.role,
+      `SELECT u.id, u.name, u.email, CASE WHEN u.managed_domain_id IS NOT NULL THEN 'admin' ELSE u.role END AS role,
          EXISTS(SELECT 1 FROM mailbox_members mm WHERE mm.user_id = u.id AND mm.mailbox_id = ?) AS member
-       FROM users u ORDER BY u.name`,
+       FROM users u WHERE u.managed_domain_id IS NULL OR u.managed_domain_id = (
+           SELECT id FROM domains WHERE name = ?) ORDER BY u.name`,
     )
-      .bind(mailbox.id)
+      .bind(mailbox.id, name)
       .all<MailboxUser>();
     body = <MailboxAccessView id={mailbox.id} users={users} />;
-  } else if (tab === "sending") {
-    const [sending, fallbacks] = await Promise.all([mailboxSending(mailbox), sesFallbacks(mailbox.id)]);
-    body = <MailboxRouteSection sending={sending} fallbacks={fallbacks} />;
   } else {
-    const sender = await env.DB.prepare(
-      `SELECT (SELECT COUNT(*) FROM lists l WHERE l.sender_id = s.id)
-         + (SELECT COUNT(*) FROM campaigns c WHERE c.sender_id = s.id AND c.status NOT IN ('done', 'cancelled')) AS uses,
-         s.identity_created = 1 AND NOT EXISTS (SELECT 1 FROM senders o WHERE o.domain = s.domain AND o.id != s.id) AS last
-       FROM senders s WHERE s.email = ?`,
-    )
-      .bind(mailbox.address.toLowerCase())
-      .first<{ uses: number; last: number }>();
     body = (
       <MailboxDetailsView
         id={mailbox.id}
         address={mailbox.address}
         name={mailbox.display_name}
         active={!!mailbox.active}
-        sender={sender && { uses: sender.uses, lastOnDomain: !!sender.last }}
       />
     );
   }

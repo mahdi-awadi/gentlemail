@@ -4,7 +4,6 @@ import { Archive, Check, Inbox, ListChecks, Mail, MailOpen, OctagonAlert, Paperc
 import { AnimatePresence, MotionConfig, motion, useReducedMotion } from "motion/react";
 import { useMail } from "@/app/components/mail-context";
 import { StarToggle } from "@/app/components/ui/star-toggle";
-import { RouteBadge } from "@/app/components/ui/route-badge";
 import { RowCard } from "@/app/components/ui/row-card";
 import { IconButton } from "@/app/components/ui/icon-button";
 import { Initials } from "@/app/components/ui/initials";
@@ -134,7 +133,6 @@ export function MessageList() {
                       <span className="ml-2 text-muted-foreground">{i.snippet}</span>
                     </span>
                     <span className="flex items-center gap-2 justify-self-end text-xs whitespace-nowrap text-muted-foreground tabular-nums group-hover:invisible pointer-fine:group-focus-within:invisible">
-                      <RouteBadge via={i.sentVia} fellBack={i.fellBack} />
                       {i.attachments && <Paperclip className="size-3.5" aria-label={t({ id: "list.has_attachments", message: "Has attachments" })} />}
                       <time className={cn(i.unread && "font-bold text-foreground")}>{i.date}</time>
                     </span>

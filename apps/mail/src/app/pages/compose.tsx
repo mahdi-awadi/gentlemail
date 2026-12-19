@@ -74,8 +74,8 @@ export async function SettingsPage(ri: RequestInfo, tab: MailboxSettingsTab) {
         </Button>
         {user.role === "admin" && (
           <Button variant="outline" size="sm" asChild>
-            <a href={`/admin/mailboxes/${mailbox.id}/sending`}>
-              <Shield /> {t({ id: "settings.admin", message: "Access and sending" })}
+            <a href={`/admin/mailboxes/${mailbox.id}/access`}>
+              <Shield /> {t({ id: "settings.admin", message: "Mailbox access" })}
             </a>
           </Button>
         )}

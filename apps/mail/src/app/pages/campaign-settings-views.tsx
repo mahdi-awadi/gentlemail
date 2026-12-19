@@ -1,223 +1,18 @@
-import { CircleAlert, Plus, RefreshCw, Search, Send, Trash2 } from "lucide-react";
-import { blockAddressAction, checkSenderAction, createSenderAction, removeSenderAction, sendTestAction, setUpEventsAction, unblockAddressAction } from "@/app/actions/senders";
-import { ActionButton, ConfirmAction, FormDialog } from "@/app/components/action-form";
+import { Plus, Search, Trash2 } from "lucide-react";
+import { blockAddressAction, unblockAddressAction } from "@/app/actions/senders";
+import { ConfirmAction, FormDialog } from "@/app/components/action-form";
 import { BottomBar, TabHeading, tableCard } from "@/app/components/bottom-bar";
-import { DnsRecords } from "@/app/components/dns-records";
-import { EmptyState, NoBlockedArt, NoSenderArt } from "@/app/components/empty-state";
+import { EmptyState, NoBlockedArt } from "@/app/components/empty-state";
 import { Pager } from "@/app/components/pager";
 import { Field } from "@/app/components/section";
-import { Alert, AlertDescription, AlertTitle } from "@/app/components/ui/alert";
 import { Button } from "@/app/components/ui/button";
 import { Input } from "@/app/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/app/components/ui/table";
 import { Hint } from "@/app/components/ui/tooltip";
 import type { DoNotSendReason } from "@/lib/do-not-send";
-import type { Sender, SenderStatus, SesEvents } from "@/lib/senders";
 import { formatDate } from "@/lib/util";
 import { cn } from "@/lib/utils";
 import { t } from "@lingui/core/macro";
-
-/*
- * Campaigns → Settings, the Senders and Do not send tabs, and the bounce reports' line on the Amazon SES tab.
- * Views only: they draw their props (campaign-settings.tsx loads them), so stories can show them.
- */
-
-const badge = "inline-flex items-center gap-1.5 rounded-sm px-2 py-0.5 text-xs font-medium whitespace-nowrap";
-const dot = "size-1.5 rounded-full";
-
-function SenderBadge({ status }: { status: SenderStatus }) {
-  if (status === "verified")
-    return (
-      <span className={cn(badge, "bg-lime/25 text-foreground dark:bg-lime/15 dark:text-lime")}>
-        <span className={cn(dot, "bg-unread")} />
-        {t({ id: "senders.status_verified", message: "Verified" })}
-      </span>
-    );
-  if (status === "failed")
-    return (
-      <span className={cn(badge, "bg-destructive/10 text-destructive")}>
-        <span className={cn(dot, "bg-destructive")} />
-        {t({ id: "senders.status_failed", message: "Not found" })}
-      </span>
-    );
-  return (
-    <span className={cn(badge, "bg-amber-500/15 text-amber-700 dark:text-amber-300")}>
-      <span className={cn(dot, "bg-amber-500")} />
-      {t({ id: "senders.status_pending", message: "Waiting for DNS" })}
-    </span>
-  );
-}
-
-function NewSenderDialog({ disabled }: { disabled?: boolean }) {
-  return (
-    <FormDialog
-      trigger={
-        <Button disabled={disabled}>
-          <Plus /> {t({ id: "senders.new", message: "New sender" })}
-        </Button>
-      }
-      title={t({ id: "senders.new", message: "New sender" })}
-      description={t({
-        id: "senders.new_hint",
-        message: "GentleMail adds the domain to Amazon SES and shows the DNS records to add. Use a subdomain, such as news.example.com: complaints about campaigns then don't touch your mailboxes' domain.",
-      })}
-      action={createSenderAction}
-      submitLabel={t({ id: "senders.add", message: "Add sender" })}
-    >
-      <Field label={t({ id: "senders.email", message: "From address" })} hint={t({ id: "senders.email_hint", message: "Replies go to the mailbox each campaign names, not to this address." })}>
-        <Input name="email" type="email" required autoFocus autoComplete="off" spellCheck={false} placeholder={t({ id: "senders.email_placeholder", message: "news@news.example.com" })} />
-      </Field>
-      <Field label={t({ id: "senders.name", message: "From name" })}>
-        <Input name="name" maxLength={100} placeholder={t({ id: "senders.name_placeholder", message: "Example updates" })} />
-      </Field>
-    </FormDialog>
-  );
-}
-
-export type SendersViewProps = {
-  senders: Sender[];
-  /** False until Amazon SES is connected: nothing can be added. */
-  connected: boolean;
-  /** Which senders' domains look like a whole domain rather than a subdomain (a gentle warning). */
-  wholeDomains: string[];
-};
-
-/** Campaigns → Settings → Senders: the From addresses campaigns and confirmation emails can use. */
-export function SendersView({ senders, connected, wholeDomains }: SendersViewProps) {
-  const whole = new Set(wholeDomains);
-  return (
-    <>
-      <div id="senders" className="min-w-0 scroll-mt-4">
-        <TabHeading
-          title={t({ id: "senders.title", message: "Senders" })}
-          description={t({ id: "senders.description", message: "The From addresses campaigns and confirmation emails are sent from, on domains verified in Amazon SES." })}
-          action={<NewSenderDialog disabled={!connected} />}
-        />
-        {!connected && (
-          <Alert className="mb-4">
-            <CircleAlert />
-            <AlertTitle>{t({ id: "senders.connect_first_title", message: "Amazon SES isn't connected" })}</AlertTitle>
-            <AlertDescription>{t({ id: "senders.ses_not_connected", message: "Connect Amazon SES first, on the Amazon SES tab." })}</AlertDescription>
-          </Alert>
-        )}
-        {senders.length === 0 ? (
-          <EmptyState
-            art={<NoSenderArt />}
-            title={t({ id: "senders.empty_title", message: "No senders yet." })}
-            hint={t({ id: "senders.empty_hint", message: "Add one with New sender, on a subdomain such as news.example.com. You'll get the DNS records to add at your DNS provider." })}
-          />
-        ) : (
-          <ul className="grid gap-4">
-            {senders.map((s) => (
-              <li key={s.id} className="rounded-lg border bg-card">
-                <div className="flex flex-wrap items-start gap-x-4 gap-y-2 px-4 pt-3 pb-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium [overflow-wrap:anywhere]">{s.email}</span>
-                      <SenderBadge status={s.status} />
-                    </div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">
-                      {s.name || t({ id: "senders.no_name", message: "No From name" })}
-                      {s.for_mailbox ? ` · ${t({ id: "senders.for_mailbox", message: "in campaigns, only for people who can open this mailbox" })}` : ""}
-                      {s.checked_at ? ` · ${t({ id: "senders.checked_at", message: `checked ${formatDate(s.checked_at, true)}` })}` : ""}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1">
-                    <ActionButton action={checkSenderAction} args={[s.id]} variant="outline" size="sm" disabled={!connected}>
-                      <RefreshCw /> {t({ id: "senders.check_again", message: "Check again" })}
-                    </ActionButton>
-                    {s.status === "verified" && (
-                      <ActionButton action={sendTestAction} args={[s.id]} variant="outline" size="sm" disabled={!connected}>
-                        <Send /> {t({ id: "senders.send_test", message: "Send a test" })}
-                      </ActionButton>
-                    )}
-                    <ConfirmAction
-                      trigger={
-                        <Button variant="ghost" size="sm" className="text-destructive hover:bg-destructive/10 hover:text-destructive">
-                          {t({ id: "senders.remove", message: "Remove" })}
-                        </Button>
-                      }
-                      title={t({ id: "senders.remove_title", message: `Remove ${s.email}?` })}
-                      description={t({
-                        id: "senders.remove_body",
-                        message: "Lists using it lose their sender until you choose another. If it's the last sender on its domain and GentleMail added the domain to SES, the domain is removed from SES too.",
-                      })}
-                      confirmLabel={t({ id: "senders.remove", message: "Remove" })}
-                      action={removeSenderAction}
-                      args={[s.id]}
-                    />
-                  </div>
-                </div>
-                <div className="grid gap-3 border-t px-4 pt-3 pb-4">
-                  {s.status !== "verified" && (
-                    <p className="text-sm text-muted-foreground">
-                      {t({ id: "senders.add_records", message: `Add these records at the DNS provider of ${s.domain}, then check again. DNS changes can take a few minutes to a few hours.` })}
-                    </p>
-                  )}
-                  {whole.has(s.domain) && (
-                    <p className="text-sm text-muted-foreground">
-                      {t({ id: "senders.whole_domain", message: "This is a whole domain. A subdomain such as news.example.com keeps complaints about campaigns away from your mailboxes' domain." })}
-                    </p>
-                  )}
-                  <DnsRecords records={s.records} />
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      <BottomBar className="*:w-full">
-        <NewSenderDialog disabled={!connected} />
-      </BottomBar>
-    </>
-  );
-}
-
-/** On the Amazon SES tab: whether bounces and complaints come back, and the button to set it up (again). */
-export function SesReports({ events, connected }: { events: SesEvents | null; connected: boolean }) {
-  if (!connected) return null;
-  const state = !events ? "off" : events.confirmed ? "on" : "waiting";
-  return (
-    <section id="reports" className="min-w-0 scroll-mt-4 rounded-2xl bg-card px-4 pt-5 pb-5 shadow-[0_1px_2px_light-dark(#080b1012,#00000000)] sm:px-6 sm:pb-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h2 className="flex flex-wrap items-center gap-2 text-lg font-bold tracking-[-0.02em]">
-            {t({ id: "ses_reports.title", message: "Bounce and complaint reports" })}
-            <span
-              className={cn(
-                badge,
-                state === "on" ? "bg-lime/25 text-foreground dark:bg-lime/15 dark:text-lime" : state === "waiting" ? "bg-amber-500/15 text-amber-700 dark:text-amber-300" : "bg-muted text-muted-foreground",
-              )}
-            >
-              <span className={cn(dot, state === "on" ? "bg-unread" : state === "waiting" ? "bg-amber-500" : "bg-muted-foreground/50")} />
-              {state === "on"
-                ? t({ id: "ses_reports.on", message: "On" })
-                : state === "waiting"
-                  ? t({ id: "ses_reports.waiting", message: "Waiting for Amazon SNS" })
-                  : t({ id: "ses_reports.off", message: "Not set up" })}
-            </span>
-          </h2>
-          <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-            {state === "waiting"
-              ? t({ id: "ses_reports.waiting_body", message: "Amazon SNS confirms the subscription within a minute or so. If it stays waiting, check that this GentleMail is reachable at its address, then set it up again." })
-              : t({
-                  id: "ses_reports.body",
-                  message: "SES tells GentleMail about bounces and complaints through Amazon SNS. An address that bounces for good or complains goes on the do-not-send list and is marked bounced on every list.",
-                })}
-          </p>
-          {events && (
-            <p className="mt-2 font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
-              {events.configurationSet} → {events.endpoint}
-            </p>
-          )}
-        </div>
-        <ActionButton action={setUpEventsAction} args={[]} variant="outline" size="sm">
-          <RefreshCw /> {events ? t({ id: "ses_reports.again", message: "Set up again" }) : t({ id: "ses_reports.set_up", message: "Set up" })}
-        </ActionButton>
-      </div>
-    </section>
-  );
-}
 
 export type BlockedRow = { email: string; reason: DoNotSendReason; detail: string; created_at: number };
 
@@ -294,7 +89,7 @@ export function DoNotSendView({ rows, total, q, page, pages }: DoNotSendViewProp
             <EmptyState
               art={<NoBlockedArt />}
               title={t({ id: "do_not_send.empty_title", message: "Nobody is on the list." })}
-              hint={t({ id: "do_not_send.empty_hint", message: "Addresses that bounce for good or complain land here by themselves. You can add one by hand with Add address." })}
+              hint={t({ id: "do_not_send.empty_hint", message: "Use Add address to block a recipient." })}
             />
           )
         ) : (

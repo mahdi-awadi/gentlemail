@@ -4,7 +4,7 @@ import { chunks, now } from "./util";
 
 /*
  * The do-not-send list (PRD 16, phase 0): addresses nothing is sent to, on any list, by any campaign or
- * confirmation email. Filled by SES's bounce and complaint events and by admins; read before every send.
+ * confirmation email. Filled by Cloudflare's bounce and complaint events and by admins; read before every send.
  */
 
 export type DoNotSendReason = "bounce" | "complaint" | "manual";

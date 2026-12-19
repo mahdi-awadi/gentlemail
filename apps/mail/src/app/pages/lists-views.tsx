@@ -132,7 +132,7 @@ export type SenderChoice = {
 
 function senderField(sender: SenderChoice) {
   const label = t({ id: "lists.sender", message: "Sender" });
-  const hint = t({ id: "lists.sender_hint", message: "Confirmation emails come from this address, through Amazon SES. Campaigns use it by default." });
+  const hint = t({ id: "lists.sender_hint", message: "Confirmation emails come from this address, through Cloudflare. Campaigns use it by default." });
   if (!sender.canChoose)
     return (
       <div className="grid gap-1 text-sm">
@@ -150,7 +150,7 @@ function senderField(sender: SenderChoice) {
       <div className="grid gap-1 text-sm">
         <span className="font-medium">{label}</span>
         <span className="text-muted-foreground">
-          {t({ id: "lists.no_senders", message: "No verified sender yet. Add one in Campaigns → Settings, then choose it here." })}{" "}
+          {t({ id: "lists.no_senders", message: "Create an active mailbox in Admin → Mailboxes, then choose it here." })}{" "}
           <a href="/campaigns/settings/senders" className="font-medium text-foreground underline underline-offset-4 hover:no-underline focus-visible:outline-2 focus-visible:outline-violet">
             {t({ id: "lists.open_campaign_settings", message: "Open Campaigns → Settings" })}
           </a>
@@ -302,10 +302,7 @@ export function embedSnippet(url: string) {
 function problemText(p: SendingProblem) {
   return {
     no_sender: t({ id: "lists.problem_no_sender", message: "The list has no sender. An admin chooses one in the list's settings." }),
-    sender_unverified: t({ id: "lists.problem_unverified", message: "The list's sender isn't verified yet. Check its records in Campaigns → Settings." }),
-    ses_not_connected: t({ id: "lists.problem_ses", message: "Amazon SES isn't connected. An admin connects it in Campaigns → Settings." }),
-    ses_paused: t({ id: "lists.problem_ses_paused", message: "Amazon SES has paused sending for this account. See Campaigns → Settings." }),
-    no_reports: t({ id: "lists.problem_reports", message: "Bounce reports are missing in Amazon SES. An admin sets them up again in Campaigns → Settings." }),
+    sender_unverified: t({ id: "lists.problem_unverified", message: "Choose an active mailbox as the sender." }),
   }[p];
 }
 

@@ -10,8 +10,8 @@ import type { OutgoingMail, Send, SendResult } from "./send";
  * `send` and its clock, so the tests run it with Miniflare's database and a fake Send. Campaigns never go through
  * Cloudflare Email Service: there is no other way out of this file than `send`.
  *
- * Nobody gets the same campaign twice. SES has no idempotency key, so each person is claimed (sending) before their
- * call and marked sent, with SES's id, right after it. A batch that finds people left "sending" (a crash, a deploy or
+ * Nobody gets the same campaign twice. the delivery service has no idempotency key, so each person is claimed (sending) before their
+ * call and marked sent, with the delivery service's id, right after it. A batch that finds people left "sending" (a crash, a deploy or
  * a retried alarm between the claim and the record) marks them "unknown" and never sends to them again.
  */
 
@@ -30,8 +30,8 @@ export type EngineDeps = {
   unsubscribeUrl: (c: { subscriberId: string; listId: string; campaignId: string }) => Promise<string>;
   /** The footer in the person's language (campaign-footer.ts). */
   footer: (language: string | null, info: CampaignFooterInfo) => Footer;
-  /** What SES allows now: its per-second rate and what's left of its 24-hour quota. Null when SES isn't connected. */
-  ses: () => Promise<{ maxPerSecond: number; remaining24h: number } | null>;
+  /** What the delivery service allows now: its per-second rate and what's left of its 24-hour quota. Null when the delivery service isn't connected. */
+  limits: () => Promise<{ maxPerSecond: number; remaining24h: number } | null>;
 };
 
 type Campaign = {
@@ -52,10 +52,10 @@ type Campaign = {
 type Version = { language: string; subject: string; preview: string; html: string; text: string; button_label: string; button_url: string };
 
 const MINUTE = 60_000;
-/** After SES said "slow down", or nothing could be sent for its quota. */
+/** After the delivery service said "slow down", or nothing could be sent for its quota. */
 const THROTTLED_WAIT = MINUTE;
 const QUOTA_WAIT = 60 * MINUTE;
-/** After SES or the network failed. */
+/** After the delivery service or the network failed. */
 const UNAVAILABLE_WAIT = 5 * MINUTE;
 
 const setting = async (db: D1Database, key: string) => (await db.prepare("SELECT value FROM settings WHERE key = ?").bind(key).first<{ value: string }>())?.value ?? null;
@@ -177,7 +177,7 @@ export type BatchResult = {
   unknown: number;
 };
 
-/** Stops the campaign by itself (SES not connected, no sender…): paused, with the reason shown on its page. */
+/** Stops the campaign by itself (the delivery service not connected, no sender…): paused, with the reason shown on its page. */
 const stop = (deps: EngineDeps, id: string, reason: string) =>
   deps.db.prepare("UPDATE campaigns SET status = 'paused', stopped_reason = ?, next_batch_at = NULL, updated_at = ? WHERE id = ? AND status = 'sending'").bind(reason, deps.now(), id).run();
 
@@ -202,14 +202,14 @@ export async function runBatch(deps: EngineDeps, id: string): Promise<BatchResul
   ).meta.changes;
 
   const pace = await paceOf(db, c);
-  const ses = await deps.ses();
-  if (!ses) {
+  const limits = await deps.limits();
+  if (!limits) {
     await stop(deps, id, "not_connected");
     return result;
   }
-  const size = Math.min(pace.batchSize, Math.max(0, Math.floor(ses.remaining24h)));
+  const size = Math.min(pace.batchSize, Math.max(0, Math.floor(limits.remaining24h)));
   if (size <= 0) {
-    // SES's 24-hour quota is used up: try again in an hour.
+    // the delivery service's 24-hour quota is used up: try again in an hour.
     const next = deps.now() + QUOTA_WAIT;
     await db.prepare("UPDATE campaigns SET next_batch_at = ? WHERE id = ?").bind(next, id).run();
     return { ...result, next };
@@ -265,7 +265,7 @@ export async function runBatch(deps: EngineDeps, id: string): Promise<BatchResul
     .bind(id)
     .all<Claimed>();
 
-  const spacing = ses.maxPerSecond > 0 ? Math.ceil(1000 / ses.maxPerSecond) : 1000;
+  const spacing = limits.maxPerSecond > 0 ? Math.ceil(1000 / limits.maxPerSecond) : 1000;
   const replyTo = taggedReplyTo(mailbox.address, c.number);
   const languages = [...byLanguage.keys()];
   let next: number | null = deps.now() + pace.intervalMinutes * MINUTE;
@@ -314,7 +314,7 @@ export async function runBatch(deps: EngineDeps, id: string): Promise<BatchResul
       html: mail.html,
       text: mail.text,
       headers: {
-        // SES may put its own Message-ID in place of ours: replies are matched by the tagged Reply-To first.
+        // the delivery service may put its own Message-ID in place of ours: replies are matched by the tagged Reply-To first.
         "Message-ID": `<${p.message_id}>`,
         "List-Unsubscribe": `<${unsubscribeUrl}>`,
         "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
@@ -344,11 +344,11 @@ export async function runBatch(deps: EngineDeps, id: string): Promise<BatchResul
       result.unknown++;
       next = deps.now() + UNAVAILABLE_WAIT;
     } else if (r.kind === "throttled") {
-      // SES refused it before sending: this person waits again, first in line.
+      // the delivery service refused it before sending: this person waits again, first in line.
       await record(p, BACK_IN_LINE);
       next = deps.now() + THROTTLED_WAIT;
     } else {
-      // not_connected: nothing left. This person waits again, and the campaign stops until SES is back.
+      // not_connected: nothing left. This person waits again, and the campaign stops until the delivery service is back.
       await record(p, BACK_IN_LINE);
       await stop(deps, id, "not_connected");
       next = null;
@@ -356,7 +356,7 @@ export async function runBatch(deps: EngineDeps, id: string): Promise<BatchResul
     stoppedAt = i + 1;
     break;
   }
-  // People claimed but never handed to SES (the batch stopped early) wait again.
+  // People claimed but never handed to the delivery service (the batch stopped early) wait again.
   if (stoppedAt < people.length)
     await db.prepare(`UPDATE campaign_sends SET ${BACK_IN_LINE} WHERE campaign_id = ? AND status = 'sending'`).bind(id).run();
 

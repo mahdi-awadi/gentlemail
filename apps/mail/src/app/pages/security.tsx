@@ -1,3 +1,7 @@
+import { changePassword } from "@/app/actions/security";
+import { PasswordInput } from "@/app/components/password-input";
+import { ActionForm } from "@/app/components/action-form";
+import { Field } from "@/app/components/section";
 import { env } from "cloudflare:workers";
 import { SignOutForm } from "@/app/components/push";
 import type { RequestInfo } from "rwsdk/worker";
@@ -122,6 +126,16 @@ export async function SecurityPage({ ctx, request }: RequestInfo) {
           }
         >
           {panel}
+        </Section>
+        <Section raised title={t({id:"security.change",message:"Change password"})}>
+          <ActionForm action={changePassword} submitLabel={t({id:"security.change",message:"Change password"})}>
+            <Field label={t({id:"security.current",message:"Current password"})}>
+              <PasswordInput name="current" autoComplete="current-password" required />
+            </Field>
+            <Field label={t({id:"admin.new_password",message:"New password"})}>
+              <PasswordInput name="password" autoComplete="new-password" required minLength={10} />
+            </Field>
+          </ActionForm>
         </Section>
         <Connections
           connections={connections}

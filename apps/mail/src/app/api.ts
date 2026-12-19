@@ -167,8 +167,8 @@ export async function sendMessage(auth: ApiAuth, b: Record<string, unknown> | nu
       mode: original ? "reply" : null,
       quote: b.quote === true,
     });
-    const row = await env.DB.prepare("SELECT thread_id, sent_via FROM messages WHERE id = ?").bind(id).first<{ thread_id: string; sent_via: string }>();
-    return apiJson({ id, thread_id: row?.thread_id, from: mailbox.address, status: "sent", sent_via: row?.sent_via }, 201);
+    const row = await env.DB.prepare("SELECT thread_id FROM messages WHERE id = ?").bind(id).first<{ thread_id: string }>();
+    return apiJson({ id, thread_id: row?.thread_id, from: mailbox.address, status: "sent", sent_via: "cloudflare" }, 201);
   } catch (e) {
     if (e instanceof SendError) return apiError(422, e.code || "send_failed", e.message);
     throw e;

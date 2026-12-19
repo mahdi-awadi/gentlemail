@@ -23,7 +23,7 @@ import { UserMenu } from "./user-menu";
 
 export type ShellViewProps = {
   /** Who is signed in, and the language saved on the account. Admins also see Admin, API & webhooks and the version. */
-  user: Pick<User, "name" | "email" | "role" | "language"> & { id?: string; campaigns?: boolean };
+  user: Pick<User, "name" | "email" | "role" | "language" | "managedDomain"> & { id?: string; campaigns?: boolean };
   /** The mailboxes this person can open, by domain, with their inbox unread counts. */
   groups: SwitcherGroup[];
   /** The mailbox open now, if any: its folders show. */
@@ -184,7 +184,7 @@ export function ShellView({ user, groups, mailboxId, unread = {}, drafts = 0, fo
             className="nav-item mt-auto flex flex-col gap-1 pt-6"
             style={{ "--i": 4 + FOLDERS.length } as React.CSSProperties}
           >
-            {/* Everything about campaigns in one group: Lists and Campaigns for people with the right, Settings (Amazon SES) for admins.
+            {/* Everything about campaigns in one group: Lists and Campaigns for people with the right, Settings for admins.
                 Its title and the space around it set it apart, so its Settings reads as the campaigns' and not the app's. */}
             {(user.campaigns || user.role === "admin") && (
               <nav
@@ -212,6 +212,11 @@ export function ShellView({ user, groups, mailboxId, unread = {}, drafts = 0, fo
             {user.role === "admin" && (
               <NavItem href="/admin" active={folder === "admin"} icon={Shield}>
                 {t({ id: "shell.admin", message: "Admin" })}
+              </NavItem>
+            )}
+            {user.managedDomain && (
+              <NavItem href="/domain" active={folder === "admin"} icon={Shield}>
+                {user.managedDomain}
               </NavItem>
             )}
             <UserMenu name={user.name} email={user.email} isAdmin={user.role === "admin"} language={user.language} />

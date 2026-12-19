@@ -10,6 +10,16 @@ Everything that changed in GentleMail, newest first. This file is the record of 
 
 ## Unreleased
 
+### Added
+- Domain admins manage mailboxes and their members within one domain. New users can sign in with a new mailbox address or receive a random password at a separate login email. Users can change passwords under Security.
+- Optional Google sign-in for existing accounts with matching verified email addresses. Two-step verification still applies.
+
+### Removed
+- Removed Amazon SES, AWS credentials, delivery routing and SNS reporting. Mailboxes and confirmations use Cloudflare. Campaigns require a separate delivery service.
+
+### Upgrading
+- Apply D1 migrations 0024 and 0025. Back up D1 first. Migration 0025 removes stored SES credentials and resets sender availability. Revoke old AWS keys and remove unused SNS subscriptions separately. Keep SETTINGS_KEY for signed links. See the deployment and sending guides for optional Google and campaign setup.
+
 ## 0.13.0 (2026-12-18)
 
 ### Added

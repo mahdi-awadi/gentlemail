@@ -1,3 +1,4 @@
+import { Response as WorkerResponse } from "miniflare";
 /*
  * Sending campaigns (PRD 16, items 21–25). The engine (src/lib/campaign-engine.ts) runs here directly against the
  * Worker's database with a fake Send, so every batch, retry and crash can be played out: nobody ever gets the same
@@ -53,7 +54,7 @@ before(async () => {
       `INSERT INTO subscribers (id, email, first_name, last_name, language, fields, created_at, updated_at) VALUES ('sb', 'bob@example.com', '', '', NULL, '{}', ${t}, ${t});`,
       ...["sa", "sb", "p0001"].map((id) => `INSERT INTO list_members (list_id, subscriber_id, status, source, joined_at, created_at, updated_at) VALUES ('small', '${id}', 'subscribed', 'manual', ${t}, ${t}, ${t});`),
     ].join("\n"),
-    { bindings: { SETTINGS_KEY: "campaign-sending-test-key-0123456789abcdef" } },
+    { serviceBindings: { CAMPAIGN_DELIVERY: () => new WorkerResponse(null, {status:403}) }, bindings: { SETTINGS_KEY: "campaign-sending-test-key-0123456789abcdef" } },
   ));
 });
 after(() => mf?.dispose());
@@ -84,8 +85,8 @@ async function draft({ lists = ["big"], batch = 50, interval = 15, fr = true } =
   return id;
 }
 
-/** The engine's world: a clock we move, SES limits we choose, and a fake Send that records what it was given. */
-function world({ answer = () => ({ ok: true }), ses = { maxPerSecond: 14, remaining24h: 50_000 } } = {}) {
+/** The engine's world: a clock we move, the delivery service limits we choose, and a fake Send that records what it was given. */
+function world({ answer = () => ({ ok: true }), limits = { maxPerSecond: 14, remaining24h: 50_000 } } = {}) {
   const w = {
     clock: T0,
     sent: [],
@@ -101,7 +102,7 @@ function world({ answer = () => ({ ok: true }), ses = { maxPerSecond: 14, remain
       const a = await answer(mail, w.sent.length);
       if (a.ok) {
         w.sent.push(mail);
-        return { ok: true, providerId: `ses-${++n}` };
+        return { ok: true, providerId: `provider-${++n}` };
       }
       return a;
     },
@@ -114,7 +115,7 @@ function world({ answer = () => ({ ok: true }), ses = { maxPerSecond: 14, remain
       unsubscribeLabel: "Unsubscribe",
       unsubscribeUrl: info.unsubscribeUrl,
     }),
-    ses: async () => ses,
+    limits: async () => limits,
   };
   return w;
 }
@@ -149,7 +150,7 @@ describe("the engine", () => {
     assert.equal(new Set(w.sent.map((m) => m.to)).size, 1000, "each person once");
     assert.equal((await campaign(id)).status, "done");
     assert.deepEqual(await statusCounts(id), { sent: 1000 });
-    // SES's per-second rate: 14 a second is one every 72 ms.
+    // the delivery service's per-second rate: 14 a second is one every 72 ms.
     assert.ok(w.sleeps.every((ms) => ms === 72));
     // A repeated alarm after the end sends nothing.
     assert.deepEqual(await runBatch(w.deps, id), { next: null, sent: 0, failed: 0, skipped: 0, unknown: 0 });
@@ -248,7 +249,7 @@ describe("the engine", () => {
     assert.equal(await resumeCampaign(db, id, T0), null, "a cancelled campaign can't resume");
   });
 
-  test("never faster than the admins' limits nor SES's quota", async () => {
+  test("never faster than the admins' limits nor the delivery service's quota", async () => {
     await setPace('{"pace":{"batchSize":20,"intervalMinutes":30},"limits":{"maxBatch":20,"minInterval":30}}');
     const id = await draft({ batch: 100, interval: 1 });
     await startCampaign(db, id, { at: T0, now: T0 });
@@ -256,12 +257,12 @@ describe("the engine", () => {
     const r = await runBatch(w.deps, id);
     assert.equal(r.sent, 20);
     assert.equal(r.next, T0 + 30 * MIN);
-    // SES has 7 left for the day: 7 go; with none left, the next try is in an hour.
-    const quota = world({ ses: { maxPerSecond: 1, remaining24h: 7 } });
+    // the delivery service has 7 left for the day: 7 go; with none left, the next try is in an hour.
+    const quota = world({ limits: { maxPerSecond: 1, remaining24h: 7 } });
     quota.clock = T0;
     assert.equal((await runBatch(quota.deps, id)).sent, 7);
     assert.ok(quota.sleeps.every((ms) => ms === 1000), "1 a second");
-    const none = world({ ses: { maxPerSecond: 1, remaining24h: 0 } });
+    const none = world({ limits: { maxPerSecond: 1, remaining24h: 0 } });
     const r2 = await runBatch(none.deps, id);
     assert.equal(r2.sent, 0);
     assert.equal(r2.next, T0 + 60 * MIN);
@@ -282,7 +283,7 @@ describe("the engine", () => {
     await db.prepare("DELETE FROM do_not_send WHERE email = 'bob@example.com'").run();
   });
 
-  test("what SES answers: rejected fails, throttled waits again, unavailable is never retried, not connected stops", async () => {
+  test("what the delivery service answers: rejected fails, throttled waits again, unavailable is never retried, not connected stops", async () => {
     const id = await draft({ lists: ["small"] });
     await startCampaign(db, id, { at: T0, now: T0 });
     const answers = [{ ok: false, kind: "rejected", message: "Address blacklisted" }];
@@ -310,16 +311,16 @@ describe("the engine", () => {
 
     const t4 = await draft({ lists: ["small"] });
     await startCampaign(db, t4, { at: T0, now: T0 });
-    const w4 = world({ answer: () => ({ ok: false, kind: "not_connected", message: "no SES" }) });
+    const w4 = world({ answer: () => ({ ok: false, kind: "not_connected", message: "no the delivery service" }) });
     assert.equal((await runBatch(w4.deps, t4)).next, null);
     const c4 = await campaign(t4);
     assert.equal(c4.status, "paused");
     assert.equal(c4.stopped_reason, "not_connected");
     assert.deepEqual(await statusCounts(t4), { waiting: 3 }, "nobody lost");
-    // No SES at all: it stops before claiming anyone.
+    // No the delivery service at all: it stops before claiming anyone.
     await resumeCampaign(db, t4, T0);
-    const w5 = world({ ses: null });
-    w5.deps.ses = async () => null;
+    const w5 = world({ limits: null });
+    w5.deps.limits = async () => null;
     await runBatch(w5.deps, t4);
     assert.equal((await campaign(t4)).stopped_reason, "not_connected");
   });
@@ -361,7 +362,7 @@ describe("the engine", () => {
       const src = readFileSync(new URL(`../${f}`, import.meta.url), "utf8");
       assert.doesNotMatch(src, /env\.EMAIL|send_email|from "\.\/outbound"|@\/lib\/outbound|sendMessage/, f);
     }
-    assert.match(readFileSync(new URL("../src/lib/campaign-sender.ts", import.meta.url), "utf8"), /send: sendWithSes/);
+    assert.match(readFileSync(new URL("../src/lib/campaign-sender.ts", import.meta.url), "utf8"), /send: sendCampaign/);
   });
 });
 
@@ -392,7 +393,7 @@ describe("fixes from review: the engine", () => {
   test("cancelled while a batch is throttled, nobody is left waiting", async () => {
     const id = await draft({ batch: 10 });
     await startCampaign(db, id, { at: T0, now: T0 });
-    // The user cancels while the third email is being sent, and SES throttles it.
+    // The user cancels while the third email is being sent, and the delivery service throttles it.
     const w = world({
       answer: async (_mail, i) => {
         if (i < 2) return { ok: true };
@@ -449,7 +450,7 @@ describe("fixes from review: replies", () => {
     assert.equal(anna.fromSubscriber, true);
   });
 
-  test("SES's ids are found through an index", async () => {
+  test("the delivery service's ids are found through an index", async () => {
     const plan = (await db.prepare("EXPLAIN QUERY PLAN SELECT 1 FROM campaign_sends WHERE provider_id IN ('a', 'b')").all()).results.map((r) => r.detail).join(" ");
     assert.match(plan, /campaign_sends_by_provider_id/);
   });
@@ -479,7 +480,7 @@ describe("replies", () => {
     const m1 = await matchReply(db, { mailboxId: "mb1", ids: [], number: n, from: "Anna@example.com" });
     assert.equal(m1.subscriberId, "sa");
     assert.equal(m1.campaignId, id);
-    // By the message it answers (SES's id), without the tag.
+    // By the message it answers (the delivery service's id), without the tag.
     await db.prepare("UPDATE campaign_sends SET provider_id = '0100abc' WHERE campaign_id = ? AND subscriber_id = 'sb'").bind(id).run();
     const m2 = await matchReply(db, { mailboxId: "mb1", ids: ["0100abc@eu-west-1.amazonses.com"], number: null, from: "someone@else.test" });
     assert.equal(m2.subscriberId, "sb");
@@ -528,11 +529,6 @@ const until = async (check, ms = 5000) => {
 };
 
 describe("sending from the webmail", () => {
-  const sesConnected = () =>
-    db
-      .prepare("INSERT INTO settings (key, value) VALUES ('ses_account', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .bind(JSON.stringify({ region: "eu-west-1", keyEnd: "TEST", production: true, sendingEnabled: true, max24h: 50000, maxPerSecond: 14, sent24h: 0, checkedAt: T0 }))
-      .run();
 
   test("someone without the Campaigns right, an API key and a signed-out visitor get nothing, and nothing changes", async () => {
     const id = await draft({ lists: ["small"] });
@@ -551,25 +547,19 @@ describe("sending from the webmail", () => {
     assert.equal(await db.prepare("SELECT COUNT(*) AS n FROM campaign_sends WHERE campaign_id = ?").bind(id).first("n"), 0);
   });
 
-  test("without a Reply-To mailbox (or SES) a campaign can't be sent", async () => {
+  test("without a Reply-To mailbox a campaign can't be sent", async () => {
     const id = await draft({ lists: ["small"] });
     await db.prepare("UPDATE campaigns SET reply_mailbox_id = NULL WHERE id = ?").bind(id).run();
-    await sesConnected();
     const r = await call("startCampaignAction", [id, null]);
     assert.equal(r.ok, false);
     assert.equal((await campaign(id)).status, "draft");
-    await db.prepare("DELETE FROM settings WHERE key = 'ses_account'").run();
-    await db.prepare("UPDATE campaigns SET reply_mailbox_id = 'mb1' WHERE id = ?").bind(id).run();
-    assert.equal((await call("startCampaignAction", [id, null])).ok, false, "SES isn't connected");
-    assert.equal((await campaign(id)).status, "draft");
   });
 
-  test("Start hands the campaign to its Durable Object, whose alarm runs a batch through SES", async () => {
+  test("Start hands the campaign to its Durable Object, whose alarm runs a batch through the delivery service", async () => {
     const id = await draft({ lists: ["small"] });
-    await sesConnected();
     const r = await call("startCampaignAction", [id, null]);
     assert.equal(r.ok, true, JSON.stringify(r));
-    // No SES keys here (sendWithSes says not_connected): the batch stops the campaign without losing anyone.
+    // Service disconnected (sendCampaign says not_connected): the batch stops the campaign without losing anyone.
     assert.ok(await until(async () => (await campaign(id)).stopped_reason === "not_connected"), "the alarm ran");
     assert.equal((await campaign(id)).status, "paused");
     assert.deepEqual(await statusCounts(id), { waiting: 3 });
@@ -584,37 +574,16 @@ describe("sending from the webmail", () => {
     assert.match(html, /0 of 3 sent/);
   });
 
-  test("a test send goes through SES to a few addresses, and says when SES isn't ready", async () => {
+  test("a test send goes through the delivery service to a few addresses, and says when the delivery service isn't ready", async () => {
     const id = await draft({ lists: ["small"] });
     assert.equal((await call("testSendAction", [id, "not an address"])).ok, false);
     assert.equal((await call("testSendAction", [id, "a@x.test, b@x.test, c@x.test, d@x.test, e@x.test, f@x.test"])).ok, false);
     const r = await call("testSendAction", [id, "me@example.com"]);
     assert.equal(r.ok, false);
-    assert.match(r.error, /Amazon SES/);
-  });
-
-  test("SES's daily quota counts what campaigns sent since SES last answered: used up, the campaign waits", async () => {
-    // SES can't be asked (no keys here): its last answer said 2 left, and 2 have gone out since.
-    const now = Date.now();
-    await db
-      .prepare("INSERT INTO settings (key, value) VALUES ('ses_account', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-      .bind(JSON.stringify({ region: "eu-west-1", keyEnd: "TEST", production: true, sendingEnabled: true, max24h: 10, maxPerSecond: 14, sent24h: 8, checkedAt: now - MIN }))
-      .run();
-    const before = await draft({ lists: ["small"] });
-    await startCampaign(db, before, { at: T0, now: T0 });
-    await db.prepare("UPDATE campaign_sends SET status = 'sent', sent_at = ? WHERE campaign_id = ? AND subscriber_id IN ('sa', 'sb')").bind(now, before).run();
-    await cancelCampaign(db, before, T0);
-    const id = await draft({ lists: ["small"] });
-    assert.equal((await call("startCampaignAction", [id, null])).ok, true);
-    assert.ok(await until(async () => (await campaign(id)).next_batch_at > now + 30 * MIN), "it waits for the quota");
-    assert.equal((await campaign(id)).status, "sending");
-    assert.deepEqual(await statusCounts(id), { waiting: 3 }, "nobody was claimed");
-    await call("cancelCampaignAction", [id]);
-    await db.prepare("UPDATE campaign_sends SET sent_at = 0 WHERE campaign_id = ?").bind(before).run();
+    assert.match(r.error, /Campaign delivery/);
   });
 
   test("the campaign page lists replies only from mailboxes the viewer can open", async () => {
-    await sesConnected();
     const id = await draft({ lists: ["small"] });
     // Its replies go to other@, which the campaigner can't open.
     await db.prepare("UPDATE campaigns SET reply_mailbox_id = 'mb2' WHERE id = ?").bind(id).run();
@@ -627,7 +596,6 @@ describe("sending from the webmail", () => {
   });
 
   test("the cron wakes a campaign whose alarm was lost, and tidies people left claimed in a cancelled one", async () => {
-    await sesConnected();
     const id = await draft({ lists: ["small"] });
     // Started, but its Durable Object never got the alarm (an outage): due an hour ago.
     await startCampaign(db, id, { at: T0, now: T0 });
@@ -642,7 +610,7 @@ describe("sending from the webmail", () => {
     const at = new Date(mark);
     const worker = await mf.getWorker();
     await worker.scheduled({ cron: "* * * * *", scheduledTime: at });
-    // Its batch ran (and stopped: SES can't send here).
+    // Its batch ran (and stopped: the delivery service can't send here).
     assert.ok(await until(async () => (await campaign(id)).stopped_reason === "not_connected"), "the alarm was set again");
     assert.equal(await db.prepare("SELECT status FROM campaign_sends WHERE campaign_id = ? AND subscriber_id = 'sa'").bind(gone).first("status"), "unknown");
     await cancelCampaign(db, id, T0);
@@ -650,7 +618,6 @@ describe("sending from the webmail", () => {
 
   test("a scheduled start waits; the campaign page shows when", async () => {
     const id = await draft({ lists: ["small"] });
-    await sesConnected();
     const at = Date.now() + 3 * 3600e3;
     assert.equal((await call("startCampaignAction", [id, at])).ok, true);
     const c = await campaign(id);

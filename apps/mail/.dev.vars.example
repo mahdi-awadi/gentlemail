@@ -1,7 +1,9 @@
 # One-time token you type at /setup to create the first admin. Use a long random string (openssl rand -hex 32).
 SETUP_TOKEN=
-# Encrypts secret settings stored in the database, such as the Amazon SES keys. At least 32 characters (openssl rand -hex 32).
-# Keep it: if it changes, SES has to be connected again.
+# Optional Google OAuth web client. Register /login/google/callback on this origin.
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+# Signs list links. Keep this stable (openssl rand -hex 32).
 SETTINGS_KEY=
 # Optional: Cloudflare Turnstile's secret key, to protect public subscribe pages (with TURNSTILE_SITE_KEY in wrangler.jsonc).
 TURNSTILE_SECRET_KEY=

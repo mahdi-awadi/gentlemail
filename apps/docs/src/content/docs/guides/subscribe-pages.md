@@ -23,7 +23,7 @@ What happens next depends on the list's setting **Ask people who subscribe on th
 - The email says only which list it's for. It never repeats the name typed on the form, so the form can't be used to send someone a stranger's words.
 - **Off**: they're subscribed at once, with no email.
 
-Confirmation emails are sent through [Amazon SES](/docs/guides/sending/), from the list's **sender**, never through Cloudflare. An admin chooses the sender in the list's settings, among the verified senders added in **Campaigns → Settings → Senders**. Until the list has a verified sender and SES is connected, a list that asks for confirmation says it **isn't accepting subscriptions yet**, and its page in GentleMail says why.
+Cloudflare sends confirmation emails from the active mailbox an admin selects in the list settings. Until a sender is available, lists that require confirmation are closed to new subscriptions.
 
 A few rules keep the page from being misused:
 

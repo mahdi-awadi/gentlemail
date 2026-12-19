@@ -90,6 +90,6 @@
 	},
 	// Secrets (listed in .dev.vars.example, set with `wrangler secret put`):
 	//   SETUP_TOKEN — one-time token required to create the first admin at /setup
-	//   SETTINGS_KEY — encrypts secret settings in the database (the Amazon SES keys); at least 32 characters
+	//   SETTINGS_KEY — signs subscription and unsubscribe links; at least 32 characters
 	//   TURNSTILE_SECRET_KEY — optional; Turnstile's secret key, with TURNSTILE_SITE_KEY above
 }

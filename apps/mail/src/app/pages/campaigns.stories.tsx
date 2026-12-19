@@ -231,7 +231,7 @@ export const Stopped: StoryObj<typeof CampaignView> = {
   args: { status: "paused", problems: [], editor: started, progress: { ...progress, stopped: "not_connected", nextBatch: null } },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);
-    await expect(canvas.getByRole("alert")).toHaveTextContent(/Amazon SES/);
+    await expect(canvas.getByRole("alert")).toHaveTextContent(/Campaign delivery/);
     await expect(canvas.getAllByRole("button", { name: /Resume/ })[0]).toBeVisible();
   },
 };

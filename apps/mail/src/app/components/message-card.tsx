@@ -11,7 +11,6 @@ import { DropdownMenuItem } from "@/app/components/ui/dropdown-menu";
 import { IconButton } from "@/app/components/ui/icon-button";
 import { Initials } from "@/app/components/ui/initials";
 import { MoreMenu } from "@/app/components/ui/more-menu";
-import { RouteBadge } from "@/app/components/ui/route-badge";
 import { StarToggle } from "@/app/components/ui/star-toggle";
 import { cn } from "@/lib/utils";
 import { t } from "@lingui/core/macro";
@@ -25,9 +24,6 @@ export type MessageCardProps = {
   letters: string;
   /** Sent from this mailbox. */
   mine: boolean;
-  /** How it left, when it was sent from here, and whether that was because SES couldn't (RouteBadge). */
-  sentVia?: "cloudflare" | "ses" | null;
-  fellBack?: boolean;
   /** "to …, cc …", shown when unfolded. */
   recipients: string;
   /** The first words, shown when folded. */
@@ -70,7 +66,6 @@ export function MessageCard(m: MessageCardProps) {
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="truncate text-[15px] font-semibold">{m.name}</span>
           {open && m.address && <span className="truncate text-[13px] text-muted-foreground max-sm:hidden">{m.address}</span>}
-          <RouteBadge always via={m.sentVia} fellBack={m.fellBack} className="self-center" />
         </span>
         <span className={cn("block text-[13px] text-muted-foreground", open ? "[overflow-wrap:anywhere]" : "truncate")}>{open ? m.recipients : m.snippet}</span>
       </span>

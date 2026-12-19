@@ -35,9 +35,6 @@ export const getMessageDetails = serverQuery([
       messageId: m.message_id,
       size: m.size ? formatBytes(m.size) : "",
       incoming: m.direction === "in",
-      sentVia: m.sent_via ?? null,
-      // The state of the AWS account is for admins.
-      fallbackReason: m.fallback_reason && m.fallback_reason !== "too_large" && requestInfo.ctx.user!.role !== "admin" ? "other" : (m.fallback_reason ?? null),
       checks: m.direction === "in" && headers ? authChecks(headers) : null,
       headers,
       raw: block?.text ?? "",

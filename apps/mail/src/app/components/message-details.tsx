@@ -5,7 +5,6 @@ import { motion } from "motion/react";
 import { useEffect, useState } from "react";
 import { getMessageDetails } from "@/app/actions/queries";
 import { CopyButton } from "@/app/components/copy-button";
-import { fallbackText } from "@/app/components/mailbox-route";
 import { Button } from "@/app/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/app/components/ui/dialog";
 import type { Check as AuthCheck, MailHeader } from "@/lib/headers";
@@ -24,9 +23,6 @@ export type MessageDetails = {
   messageId: string | null;
   size: string;
   incoming: boolean;
-  /** How a sent message left, and why if it wasn't its mailbox's own route. Null when it isn't known. */
-  sentVia: "cloudflare" | "ses" | null;
-  fallbackReason: string | null;
   /** Null when the server that received it left no result. */
   checks: AuthCheck[] | null;
   /** The original's headers, in order; null when there's no original (mail sent from here). */
@@ -89,13 +85,6 @@ function CheckRow({ c, i }: { c: AuthCheck; i: number }) {
   );
 }
 
-const routeText = (d: MessageDetails) => {
-  if (d.sentVia === "ses") return "Amazon SES";
-  if (!d.sentVia || !d.fallbackReason) return d.sentVia && "Cloudflare";
-  const why = fallbackText(d.fallbackReason);
-  return t({ id: "details.fell_back", message: `Cloudflare, not Amazon SES: ${why}` });
-};
-
 /** Everything about a message that isn't its text. Only draws what it's given. */
 export function MessageDetailsView({ id, d }: { id: string; d: MessageDetails }) {
   const rows: [string, string | null][] = [
@@ -108,7 +97,6 @@ export function MessageDetailsView({ id, d }: { id: string; d: MessageDetails })
     [t({ id: "details.subject", message: "Subject" }), d.subject],
     [t({ id: "details.message_id", message: "Message ID" }), d.messageId],
     [t({ id: "details.size", message: "Size" }), d.size],
-    [t({ id: "details.sent_through", message: "Sent through" }), routeText(d)],
   ];
   return (
     <div className="grid min-w-0 gap-6">

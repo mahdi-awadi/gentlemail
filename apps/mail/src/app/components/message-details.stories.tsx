@@ -12,8 +12,6 @@ const d: MessageDetails = {
   messageId: "<inv-0113@northwind.example>",
   size: "48 KB",
   incoming: true,
-  sentVia: null,
-  fallbackReason: null,
   checks: [
     { check: "spf", result: "pass", domain: "northwind.example" },
     { check: "dkim", result: "pass", domain: "northwind.example" },
@@ -35,7 +33,4 @@ export const Genuine: Story = {};
 export const Suspicious: Story = {
   args: { d: { ...d, checks: [{ check: "spf", result: "fail", domain: "northwind.example" }, { check: "dkim", result: "none", domain: "" }, { check: "dmarc", result: "fail", domain: "northwind.example" }] } },
 };
-const sent: MessageDetails = { ...d, incoming: false, replyTo: null, checks: null, headers: null, sentVia: "ses" };
-export const SentFromHere: Story = { args: { d: sent } };
-/** Its mailbox sends through SES, which couldn't: the route it really took. */
-export const FellBack: Story = { args: { d: { ...sent, sentVia: "cloudflare", fallbackReason: "quota" } } };
+export const SentFromHere: Story = { args: { d: { ...d, incoming: false, replyTo: null, checks: null, headers: null } } };

@@ -42,7 +42,7 @@ Your repository keeps GentleMail's history, so a release is one `git pull`. It c
    npx wrangler deploy                            # the Worker, the D1 database and the R2 bucket
    npx wrangler d1 migrations apply DB --remote   # the tables
    npx wrangler secret put SETUP_TOKEN            # any long random string, used once at /setup
-   npx wrangler secret put SETTINGS_KEY           # openssl rand -hex 32; encrypts the Amazon SES keys
+   npx wrangler secret put SETTINGS_KEY           # openssl rand -hex 32 for signed list links
    ```
 4. Commit your `wrangler.jsonc` and push:
    ```sh
@@ -89,7 +89,19 @@ Address-specific routing rules (a forward to Gmail, for example) keep priority o
 
 ## 4. Create mailboxes and users
 
-In **Admin**, create mailboxes (`anything@any-connected-domain`) and users, and choose which mailboxes each user can open. Then ask everyone to turn on [two-step verification](/docs/guides/two-step/), or require it.
+In **Admin → Users → New user**, enter a name. To create a mailbox at the same time, fill in **New mailbox address** with an address on an active domain. You can also choose an existing mailbox.
+
+- Leave **Login email** blank to sign in with the new mailbox address or the single selected mailbox. Set a password of at least 10 characters.
+- Enter a separate login email to use that address for sign-in. Leave the password blank to send a random password there through Cloudflare. Use an address only the recipient controls. They can change the password under **Security**.
+- **Domain admin** requires a domain. This person can read and send mail from all its mailboxes, create users with new mailboxes, manage access among existing domain members, change signatures, deactivate mailboxes and permanently delete mail. The domain name in the sidebar opens these controls. Global admins retain control over user roles and global settings.
+
+Ask everyone to turn on [two-step verification](/docs/guides/two-step/), or require it.
+
+### Optional Google sign-in
+
+Create an OAuth web application in Google Cloud. Register the exact HTTPS callback for each hostname you use, for example `https://mail.example.com/login/google/callback`. From `apps/mail`, run `npx wrangler secret put GOOGLE_CLIENT_ID` and `npx wrangler secret put GOOGLE_CLIENT_SECRET`. For local development use the matching entries in `.dev.vars` and a registered localhost callback.
+
+**Continue with Google** signs in an existing user whose login email matches the verified Google email. It skips the password and keeps GentleMail’s two-step verification. It never creates users. Only enable this for trusted email identities. Reassigning an email address can let its new owner access the previous user’s account.
 
 ## 5. Use your own hostname (optional)
 
@@ -116,7 +128,8 @@ Values in `wrangler.jsonc`, plus one secret:
 | `APP_NAME` | Name shown in the interface and the browser tab. |
 | `SPAM_SCORE_THRESHOLD` | Optional. See [Spam](/docs/guides/spam/). |
 | `SETUP_TOKEN` (secret) | One-time token for `/setup`. |
-| `SETTINGS_KEY` (secret) | At least 32 characters. Encrypts the secret settings kept in the database, such as the [Amazon SES keys](/docs/guides/sending/), and signs confirmation and unsubscribe links. Keep it: if it changes, SES has to be connected again and links already sent stop working. |
+| `SETTINGS_KEY` (secret) | Signs subscription, unsubscribe and tracking links. Keep this stable so existing links work. |
+| `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` | Optional Google OAuth web client credentials. Set both as Worker secrets. |
 | `TURNSTILE_SECRET_KEY` (secret) | Optional. Turnstile's secret key, with `TURNSTILE_SITE_KEY`. |
 
 ## What GentleMail contacts
@@ -128,7 +141,8 @@ GentleMail runs in your Cloudflare account and keeps your mail, users and settin
 | **New versions** | About once a day, on by default | A plain request for [gentlemail.dev/docs/releases.json](https://gentlemail.dev/docs/releases.json), the list of releases. Nothing about your instance, mail or users. Cloudflare adds your Worker's domain to every request a Worker makes (the [`CF-Worker` header](https://developers.cloudflare.com/fundamentals/reference/http-headers/#cf-worker)). | Turn off **Check for new versions** in **Admin → Updates**. See [Updating](/docs/updating/#being-told-about-releases). |
 | **DNS checks** | When an admin opens **Admin → Domains** | Your domain's name, to read its MX and SPF records through Cloudflare's public DNS (`cloudflare-dns.com`). | Don't open the Domains tab; nothing else uses it. |
 | **Webhooks** | When an event you subscribed to happens | The event, signed, to the address you entered. | Delete or turn off the webhook in **Admin → Webhooks**. |
-| **Amazon SES** | Only if an admin connects it in **Campaigns → Settings** | What SES needs to check the account and send: your keys' signature, and the emails being sent (campaigns, and the mail of mailboxes set to SES). | Disconnect SES. |
+| **Google** | When a user chooses Google sign-in | An authorization code, an access token and the verified account email. | Remove the OAuth credentials. |
+| **Campaign delivery service** | When sending campaigns and campaign tests | The message and recipient. | Remove the CAMPAIGN_DELIVERY binding. |
 
 Mail itself goes through Cloudflare Email Routing (in) and Email Service (out), which are part of your Cloudflare account.
 
@@ -140,7 +154,7 @@ On our side, gentlemail.dev doesn't record or count the requests for the list of
 |---|---|
 | The build fails right away on a full copy of the repository | Root directory must be `apps/mail`. |
 | `/setup` says the token is missing | Set the `SETUP_TOKEN` secret, then reload. |
-| **Campaigns → Settings** says "A secret is missing" | Set the `SETTINGS_KEY` secret (`openssl rand -hex 32`), then reload. |
+| Campaign delivery is unavailable | Check the [delivery service binding](/docs/guides/sending/) and its logs. |
 | Mail sent to you never arrives | Email Routing is on for the domain, and its catch-all sends to this Worker. |
 | Senders get a 550 bounce | The address has no mailbox, or its domain or mailbox is turned off in Admin. |
 | Sending fails | Run `npx wrangler email sending enable <domain>`, and check the account is on Workers Paid. |

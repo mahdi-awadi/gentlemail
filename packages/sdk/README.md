@@ -22,7 +22,7 @@ Docs: [gentlemail.dev/docs/sdk](https://gentlemail.dev/docs/sdk/) · API: [gentl
 | Keep a newsletter list in step with your product | `mail.lists.*`, `mail.subscribers.*` | the **Lists** permission, GentleMail 0.11.0+ |
 | React to mail, signups and campaign replies | `verifyWebhook()` | a webhook's secret |
 
-**Campaigns** (newsletters, announcements) are written and sent in GentleMail, through your own Amazon SES. The SDK's part is the audience: it adds the people who sign up in your product to the lists campaigns go to, and tells you when someone replies to one. There is no API to create or send a campaign yet.
+**Campaigns** (newsletters, announcements) are written and sent in GentleMail, through your configured campaign delivery service. The SDK's part is the audience: it adds the people who sign up in your product to the lists campaigns go to, and tells you when someone replies to one. There is no API to create or send a campaign yet.
 
 ## Send email from Cloudflare Workers or Node
 
@@ -108,7 +108,7 @@ API errors throw `GentleMailError` with the HTTP `status` and a stable `code` (`
 
 ## About GentleMail
 
-[GentleMail](https://gentlemail.dev) is open-source email on your own Cloudflare account: webmail for all your domains, newsletter lists and campaigns through your own Amazon SES, an HTTP API, signed webhooks and an MCP server for AI assistants. One deployment, your data, no per-contact pricing. [Deploy it](https://gentlemail.dev/docs/deploy/).
+[GentleMail](https://gentlemail.dev) is open-source email on your own Cloudflare account: webmail for all your domains, newsletter lists and campaigns through your configured campaign delivery service, an HTTP API, signed webhooks and an MCP server for AI assistants. One deployment, your data, no per-contact pricing. [Deploy it](https://gentlemail.dev/docs/deploy/).
 
 ## Versions
 

@@ -5,9 +5,7 @@ import { type Locale, createI18n, isLocale } from "./i18n";
 import { confirmUrl } from "./list-links";
 import { type ListRow, type MemberStatus, cleanName, emitMemberEvents, erasedHash, getList, normalizeEmail, unsubscribe } from "./lists";
 import { hit } from "./rate-limit";
-import { type Send, sendWithSes } from "./send";
-import { sesEvents } from "./senders";
-import { sesAccount } from "./ses";
+import { type Send, sendConfirmation } from "./send";
 import { escapeHtml, isEmail, newId, now } from "./util";
 
 /*
@@ -19,7 +17,7 @@ import { escapeHtml, isEmail, newId, now } from "./util";
  * The rules:
  * - A list without confirmation subscribes a new address at once, with no email.
  * - Otherwise (the list asks for confirmation; or the address left the list, bounced, or was erased) the person is
- *   sent a confirmation email from the list's sender through Amazon SES. Until they confirm, only the request is
+ *   sent a confirmation email from the list's sender through Cloudflare. Until they confirm, only the request is
  *   kept (subscribe_requests): no subscriber or member is created or changed. The link opens a page with a Confirm
  *   button, and only pressing it subscribes them, so mail scanners that open every link confirm nothing. Only that
  *   can bring back someone who left. It also clears an erasure: they asked to come back.
@@ -40,7 +38,7 @@ const DAY = 86_400_000;
 export type SenderRow = { id: string; email: string; name: string; status: "pending" | "verified" | "failed" };
 
 /** Why a list can't send confirmation emails yet, or null when it can. */
-export type SendingProblem = "no_sender" | "sender_unverified" | "ses_not_connected" | "ses_paused" | "no_reports";
+export type SendingProblem = "no_sender" | "sender_unverified";
 
 export const senderOf = (list: Pick<ListRow, "sender_id">) =>
   list.sender_id ? env.DB.prepare("SELECT id, email, name, status FROM senders WHERE id = ?").bind(list.sender_id).first<SenderRow>() : Promise.resolve(null);
@@ -49,20 +47,16 @@ export async function sendingProblem(list: Pick<ListRow, "sender_id">): Promise<
   const sender = await senderOf(list);
   if (!sender) return "no_sender";
   if (sender.status !== "verified") return "sender_unverified";
-  const account = await sesAccount();
-  if (!account) return "ses_not_connected";
-  if (!account.sendingEnabled) return "ses_paused";
-  if ((await sesEvents())?.lost) return "no_reports";
   return null;
 }
 
 /**
- * How confirmation emails leave: Amazon SES. Tests run the Worker with a TEST_SEND service binding, a fake that
+ * How confirmation emails leave: Cloudflare. Tests run the Worker with a TEST_SEND service binding, a fake that
  * records what would be sent; it exists nowhere else.
  */
 export function pageSend(): Send {
   const fake = (env as unknown as { TEST_SEND?: Fetcher }).TEST_SEND;
-  if (!fake) return sendWithSes;
+  if (!fake) return sendConfirmation;
   return async (mail) => (await fake.fetch("https://send.test/", { method: "POST", body: JSON.stringify(mail) })).json();
 }
 

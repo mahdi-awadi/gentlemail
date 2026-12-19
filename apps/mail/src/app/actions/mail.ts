@@ -33,8 +33,6 @@ const sendErrorText = (e: SendError) => {
   if (off) return t({ id: "errors.sending_disabled", message: `Sending from ${off[1]} is disabled.` });
   const blocked = e.code === "recipient_blocked" && e.message.slice(e.message.indexOf(": ") + 2);
   if (blocked) return t({ id: "errors.recipient_blocked", message: `Not sent: mail to ${blocked} bounced before, or they don't want any. An admin can take an address off the do-not-send list.` });
-  if (e.code === "send_uncertain") return t({ id: "errors.send_uncertain", message: "The connection to Amazon SES broke, so this message may have been sent. Check with a recipient before sending it again." });
-  if (e.code === "message_rejected") return t({ id: "errors.message_rejected", message: "Not sent: Amazon SES refused this message. The usual reason is an address or a type of attachment it doesn't accept." });
   return e.message;
 };
 

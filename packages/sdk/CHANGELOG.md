@@ -4,6 +4,8 @@ The SDK's own versions, released independently of the GentleMail app. Released w
 
 ## Unreleased
 
+- Updated the README to describe the optional campaign delivery service. No SDK API changes.
+
 ## 0.2.1 (2026-12-07)
 
 ### Added

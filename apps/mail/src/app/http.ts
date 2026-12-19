@@ -14,6 +14,7 @@ export const redirect = (location: string, headers?: HeadersInit) => {
  * from the URL would let them write "Your account is locked, call…" on a real page.
  */
 const FLASH = {
+  google_failed: msg({ id:"signin.google_failed",message:"Google sign-in failed. Use a verified Google email that matches an existing account." }),
   signin_timeout: msg({ id: "flash.signin_timeout", message: "Your sign-in timed out. Enter your password again." }),
   too_many_codes: msg({ id: "flash.too_many_codes", message: "Too many wrong codes. Enter your password again." }),
   recovery_used: msg({ id: "flash.recovery_used", message: "Signed in with a recovery code. Each code works only once." }),

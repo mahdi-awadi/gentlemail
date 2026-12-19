@@ -22,7 +22,7 @@ curl https://mail.example.com/api/v1/send \
 { "id": "…", "thread_id": "…", "from": "support@example.com", "status": "sent", "sent_via": "cloudflare" }
 ```
 
-The answer is `201 Created`. `sent_via` is the way the message took: `cloudflare`, or `ses` for a mailbox that [sends through Amazon SES](/docs/guides/sending/#send-a-mailboxs-mail-through-ses).
+The answer is `201 Created`. The `sent_via` field is always `cloudflare`.
 
 ## Fields
 

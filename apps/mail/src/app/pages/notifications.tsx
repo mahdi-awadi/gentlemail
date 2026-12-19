@@ -13,7 +13,7 @@ export async function NotificationsPage({ ctx, request }: RequestInfo) {
   const [devices, prefs, rules, mailboxes] = await Promise.all([listDevices(user.id), getPrefs(user.id), getRules(user.id), listMailboxAddressesForUser(user)]);
   // An admin sees every mailbox, but is only told about those they're a member of until they choose.
   const memberOf = new Set(
-    (await env.DB.prepare("SELECT mailbox_id FROM mailbox_members WHERE user_id = ?").bind(user.id).all<{ mailbox_id: string }>()).results.map((r) => r.mailbox_id),
+    (await env.DB.prepare("SELECT mailbox_id FROM effective_members WHERE user_id = ?").bind(user.id).all<{ mailbox_id: string }>()).results.map((r) => r.mailbox_id),
   );
   // Opened from a mailbox's settings: that mailbox's card comes first.
   const first = new URL(request.url).searchParams.get("mailbox");

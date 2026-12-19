@@ -9,7 +9,7 @@ import { senderOf } from "@/lib/campaign-sender";
 import { senderNotYours } from "@/app/actions/campaign-sending-errors";
 import { getCampaign, maySendFrom, sendProblems } from "@/lib/campaigns";
 import { normalizeEmail } from "@/lib/lists";
-import { sendWithSes } from "@/lib/send";
+import { sendCampaign } from "@/lib/send";
 import { isEmail } from "@/lib/util";
 import { publicUrl } from "@/lib/webhooks";
 import { plural, t } from "@lingui/core/macro";
@@ -17,7 +17,7 @@ import { plural, t } from "@lingui/core/macro";
 /*
  * Sending campaigns: test sends, start (now or at a time), pause, resume, cancel. Every function checks the Campaigns
  * right (campaignsOnly). The database says what state a campaign is in; its Durable Object only holds the alarm for
- * the next batch. Campaigns go through Amazon SES only (sendWithSes), never Cloudflare Email Service.
+ * the next batch. Campaigns go through the dedicated delivery binding.
  */
 
 const gone = () => fail(t({ id: "campaigns.gone", message: "This campaign no longer exists." }));
@@ -35,19 +35,19 @@ export const testSendAction = serverAction([
     const to = [...new Set(String(addresses ?? "").split(/[\s,;]+/).map(normalizeEmail).filter(Boolean))];
     if (!to.length || to.some((a) => !isEmail(a))) return fail(t({ id: "campaigns.test_invalid", message: "Enter one or more valid email addresses." }));
     if (to.length > TEST_MAX) return fail(t({ id: "campaigns.test_too_many", message: `A test goes to ${TEST_MAX} addresses at most.` }));
-    const r = await testSend({ db: env.DB, send: sendWithSes, footer: campaignFooter, base: publicUrl() }, id, to, `${publicUrl()}/campaigns/${id}`);
+    const r = await testSend({ db: env.DB, send: sendCampaign, footer: campaignFooter, base: publicUrl() }, id, to, `${publicUrl()}/campaigns/${id}`);
     if (!r.ok)
       return fail(
         r.reason === "no_sender"
-          ? t({ id: "campaigns.problem_sender", message: "Choose who it's from: a sender verified in Amazon SES." })
+          ? t({ id: "campaigns.problem_sender", message: "Choose who it's from: a sender on an active domain." })
           : t({ id: "campaigns.problem_content", message: "Write the message of every language version." }),
       );
     const failed = r.results.find((x) => !x.ok);
     if (failed && !failed.ok) {
       return fail(
         failed.kind === "not_connected"
-          ? t({ id: "campaigns.test_not_connected", message: "Amazon SES isn't ready to send yet: an admin connects it and verifies a sender in Campaigns → Settings." })
-          : t({ id: "campaigns.test_failed", message: `Amazon SES didn't send it: ${failed.message}` }),
+          ? t({ id: "campaigns.test_not_connected", message: "Campaign delivery is unavailable. Check the delivery service binding." })
+          : t({ id: "campaigns.test_failed", message: `The delivery service didn't send it: ${failed.message}` }),
       );
     }
     return ok(t({ id: "campaigns.test_sent", message: plural(to.length, { one: "Test sent to # address.", other: "Test sent to # addresses." }) }));

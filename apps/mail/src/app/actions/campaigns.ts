@@ -120,7 +120,7 @@ export const saveCampaignAction = serverAction([
     if (sender && sender !== "none") {
       // A new choice must be verified; the one already saved is kept even if it no longer is (sending says so).
       if (sender !== c.sender_id && !(await env.DB.prepare("SELECT 1 FROM senders WHERE id = ? AND status = 'verified'").bind(sender).first()))
-        return fail(t({ id: "campaigns.sender_unverified", message: "This sender isn't verified in Amazon SES yet." }));
+        return fail(t({ id: "campaigns.sender_unverified", message: "This sender isn't on an active domain yet." }));
       if (sender !== c.sender_id && !(await maySendFrom(user(), sender))) return fail(senderNotYours());
       senderId = sender;
     }

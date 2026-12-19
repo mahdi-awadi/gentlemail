@@ -96,8 +96,6 @@ export async function ThreadPage(ri: RequestInfo) {
                 address={m.from_name ? m.from_addr : undefined}
                 letters={initials(name)}
                 mine={m.direction === "out"}
-                sentVia={m.sent_via}
-                fellBack={!!m.fallback_reason}
                 recipients={recipients(m)}
                 snippet={m.snippet}
                 date={formatDate(m.date)}

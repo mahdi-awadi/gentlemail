@@ -5,6 +5,7 @@ import { requestInfo, serverAction } from "rwsdk/worker";
 import { type ActionResult, adminOnly, fail, ok, signedIn, signedInForMfaSetup, text } from "@/app/actions/guards";
 import { appName } from "@/app/components/brand";
 import { formatSecret, newTotpSecret, otpauthUri, qrDataUrl, replaceRecoveryCodes, verifySecondFactor } from "@/lib/mfa";
+import { currentSessionId, verifyPassword, hashPassword } from "@/lib/auth";
 import { now } from "@/lib/util";
 import { endConnections } from "@/lib/apikeys";
 import { forgetAllDevices } from "@/lib/notifications";
@@ -109,5 +110,29 @@ export const resetUserMfaAction = serverAction([
         message: `Two-step verification reset for ${user.name}. They sign in with their password and set it up again; their assistants are disconnected and their devices stop getting notifications.`,
       }),
     );
+  },
+]);
+
+export const changePassword = serverAction([
+  signedIn,
+  async (form: FormData): Promise<ActionResult> => {
+    const user = requestInfo.ctx.user!;
+    const current = String(form.get("current") ?? "");
+    const next = String(form.get("password") ?? "");
+    const hash = await env.DB.prepare("SELECT password_hash FROM users WHERE id = ?").bind(user.id).first<string>("password_hash");
+    if (!hash || !(await verifyPassword(current, hash)))
+      return fail(t({id:"security.incorrect",message:"The current password is incorrect."}));
+    if (next.length < 10 || next === current)
+      return fail(t({id:"security.different",message:"Choose a different password with at least 10 characters."}));
+    const keep = await currentSessionId(requestInfo.request);
+    const [result] = await env.DB.batch([
+      env.DB.prepare("UPDATE users SET password_hash=? WHERE id=? AND password_hash=?").bind(await hashPassword(next), user.id, hash),
+      env.DB.prepare("DELETE FROM sessions WHERE user_id=? AND id IS NOT ?").bind(user.id, keep),
+      env.DB.prepare("DELETE FROM login_challenges WHERE user_id=?").bind(user.id),
+      ...endConnections(user.id),
+    ]);
+    if (!result.meta.changes) return fail(t({id:"security.incorrect",message:"The current password is incorrect."}));
+    await forgetAllDevices(user.id);
+    return ok(t({id:"security.changed",message:"Password changed. Other devices and assistants have been signed out."}));
   },
 ]);

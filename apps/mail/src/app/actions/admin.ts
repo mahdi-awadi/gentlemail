@@ -4,17 +4,12 @@ import { env } from "cloudflare:workers";
 import { signatureProblemText } from "@/app/actions/signature-errors";
 import { readSignature } from "@/lib/signature";
 import { requestInfo, serverAction } from "rwsdk/worker";
-import { type ActionResult, adminOnly, fail, ok, text } from "@/app/actions/guards";
+import { type ActionResult, signedIn, adminOnly, fail, ok, text } from "@/app/actions/guards";
 import { forgetAllDevices } from "@/lib/notifications";
 import { createApiKey, endConnections, grantsFromForm, listGrantsFromForm, setApiKeyGrants } from "@/lib/apikeys";
-import { createUser, currentSessionId, hashPassword } from "@/lib/auth";
+import { currentSessionId, hashPassword } from "@/lib/auth";
+import { domainMembers } from "@/lib/domain-members";
 import { type Domain, type Mailbox, domainOf, isDomainActive } from "@/lib/db";
-import { addSender, releaseSender } from "@/app/actions/add-sender";
-import { sesMessage } from "@/app/actions/ses-errors";
-import { normalizeEmail } from "@/lib/lists";
-import { type MailboxSending, mailboxSending } from "@/lib/route";
-import { recheckDomain, senderByEmail } from "@/lib/senders";
-import { sesAccount, sesCredentials } from "@/lib/ses";
 import { forgetUpdateNews } from "@/lib/updates";
 import { isEmail, newId, now } from "@/lib/util";
 import { type DeliveryRow, EVENTS, type WebhookRow, attemptDelivery, newSecret, sendTestEvent } from "@/lib/webhooks";
@@ -37,7 +32,7 @@ function memberStatements(mailboxId: string, userIds: string[]) {
     env.DB.prepare("DELETE FROM mailbox_members WHERE mailbox_id = ?").bind(mailboxId),
     ...userIds.map((uid) =>
       env.DB.prepare(
-        "INSERT OR IGNORE INTO mailbox_members (mailbox_id, user_id) SELECT ?, id FROM users WHERE id = ? AND role != 'admin'",
+        "INSERT OR IGNORE INTO mailbox_members (mailbox_id, user_id) SELECT ?, id FROM users WHERE id = ? AND role != 'admin' AND managed_domain_id IS NULL",
       ).bind(mailboxId, uid),
     ),
   ];
@@ -72,7 +67,9 @@ export const createDomain = serverAction([
 export const setDomainActive = serverAction([
   adminOnly,
   async (id: string, active: boolean): Promise<ActionResult> => {
-    await env.DB.prepare("UPDATE domains SET active = ? WHERE id = ?").bind(active ? 1 : 0, id).run();
+    const domain = await env.DB.prepare("SELECT name FROM domains WHERE id = ?").bind(id).first<Domain>();
+    if (!domain) return denied();
+    await env.DB.batch([env.DB.prepare("UPDATE domains SET active = ? WHERE id = ?").bind(active ? 1 : 0, id), refreshSenders(domain.name)]);
     return ok(active ? t({ id: "admin.domain_turned", message: "Domain turned on." }) : t({ id: "admin.domain_turned_off_mail", message: "Domain turned off. Its mail is now rejected." }));
   },
 ]);
@@ -93,64 +90,60 @@ export const deleteDomain = serverAction([
 ]);
 
 /* ---------- Mailboxes ---------- */
+const manages = (address: string) => me().role === "admin" || me().managedDomain === domainOf(address);
+const denied = () => fail(t({ id: "admin.scope", message: "You cannot manage this domain." }));
 
-/** Makes a mailbox's address a sender in Amazon SES, if it isn't one yet. */
-async function senderFor(address: string, name: string): Promise<{ added: boolean; problem?: string | null } | { error: string }> {
-  if (!(await sesAccount())) return { error: t({ id: "route.needs_ses", message: "To send through Amazon SES, connect your SES account first." }) };
-  const email = normalizeEmail(address);
-  if (await senderByEmail(email)) return { added: false };
-  const r = await addSender(email, name.slice(0, 100), true);
-  // Added by someone else meanwhile: it's a sender, which is what's needed.
-  if (!r.ok && !(await senderByEmail(email))) return { error: r.error };
-  return { added: r.ok, problem: r.ok ? r.problem : null };
+function mailboxStatements(id: string, address: string, name: string) {
+  return [
+    env.DB.prepare("INSERT INTO mailboxes (id,address,display_name,active,created_at) VALUES (?,?,?,1,?)")
+      .bind(id,address,name,now()),
+    env.DB.prepare(`INSERT INTO senders (id,email,name,domain,status,created_at,updated_at,for_mailbox)
+      VALUES (?,?,?,?,'verified',?,?,1) ON CONFLICT(email) DO UPDATE SET name=excluded.name,status='verified',for_mailbox=1`)
+      .bind(newId(),address,name,domainOf(address),now(),now()),
+  ];
 }
 
-/** The mailbox sends, but SES won't report bounces: said now, as when a sender is added by hand. */
-const noEvents = (problem: string) => t({ id: "route.no_events", message: `Bounce reports aren't set up: ${problem}` });
+function refreshSenders(domain: string) {
+  return env.DB.prepare(`UPDATE senders SET status = CASE WHEN EXISTS (
+    SELECT 1 FROM mailboxes m JOIN domains d ON d.name = senders.domain
+    WHERE m.address = senders.email AND m.active AND d.active) THEN 'verified' ELSE 'failed' END,
+    name = COALESCE((SELECT display_name FROM mailboxes m WHERE m.address = senders.email),name)
+    WHERE domain = ?`).bind(domain);
+}
 
-/** Everything the New mailbox steps ask, at once: the mailbox, who can use it and how it sends. If any of it fails, none is kept. */
+
 export const createMailbox = serverAction([
-  adminOnly,
-  async (form: FormData): Promise<ActionResult<MailboxSending>> => {
+  signedIn,
+  async (form: FormData): Promise<ActionResult> => {
     const local = text(form, "local").toLowerCase();
     const domain = text(form, "domain").toLowerCase();
+    if (me().role !== "admin" && (!me().managedDomain || domain !== me().managedDomain)) return denied();
     if (!domain) return fail(t({ id: "admin.pick_domain", message: "Pick a domain." }));
     if (!(await isDomainActive(domain))) return fail(t({ id: "admin.domain_unknown_turned_off", message: "That domain is unknown or turned off." }));
     const address = `${local}@${domain}`;
     if (!LOCAL_RE.test(local) || !isEmail(address)) return fail(t({ id: "admin.use_letters_numbers_dots", message: "Use letters, numbers, dots, dashes or + before the @." }));
     if (await env.DB.prepare("SELECT 1 FROM mailboxes WHERE address = ?").bind(address).first()) return fail(t({ id: "admin.mailbox_exists", message: `${address} already exists.` }));
-    const via = text(form, "send_via") || "cloudflare";
-    if (via !== "cloudflare" && via !== "ses") return fail(t({ id: "route.pick", message: "Choose Cloudflare or Amazon SES." }));
     const id = newId();
     const name = text(form, "display_name") || local;
-    // SES first: if it refuses, there's no mailbox yet, and the steps are still open to try again.
-    const sender: Awaited<ReturnType<typeof senderFor>> = via === "ses" ? await senderFor(address, name) : { added: false };
-    if ("error" in sender) return fail(sender.error);
     try {
       await env.DB.batch([
-        env.DB.prepare(
-          "INSERT INTO mailboxes (id, address, display_name, signature, active, created_at, send_via) VALUES (?, ?, ?, '', 1, ?, ?)",
-        ).bind(id, address, name, now(), via),
-        ...memberStatements(id, form.getAll("members").map(String)),
+        ...mailboxStatements(id,address,name),
+        ...(me().role === "admin" ? memberStatements(id, form.getAll("members").map(String)) : []),
       ]);
     } catch (e) {
-      const row = sender.added ? await senderByEmail(normalizeEmail(address)) : null;
-      if (row && !(await releaseSender(row))) await env.DB.prepare("DELETE FROM senders WHERE id = ?").bind(row.id).run();
-      // The same address created twice at once.
       if (/UNIQUE/i.test(String(e))) return fail(t({ id: "admin.mailbox_exists", message: `${address} already exists.` }));
       throw e;
     }
-    // Otherwise no message: the page congratulates.
-    return ok(sender.problem ? noEvents(sender.problem) : undefined, { data: await mailboxSending({ id, address, send_via: via }) });
+    return ok();
   },
 ]);
 
 export const updateMailbox = serverAction([
-  adminOnly,
+  signedIn,
   async (form: FormData): Promise<ActionResult> => {
     const id = text(form, "id");
     const mailbox = await env.DB.prepare("SELECT * FROM mailboxes WHERE id = ?").bind(id).first<Mailbox>();
-    if (!mailbox) return fail(t({ id: "admin.mailbox_no_longer_exists", message: "This mailbox no longer exists." }));
+    if (!mailbox || !manages(mailbox.address)) return denied();
     const signature = await readSignature(form, mailbox);
     if (signature.problem) return fail(signatureProblemText(signature.problem));
     const { statement, done } = await signature.save();
@@ -162,88 +155,36 @@ export const updateMailbox = serverAction([
         form.get("part") === "signature" ? mailbox.active : form.get("active") === "on" || form.get("active") === "1" ? 1 : 0,
         id,
       ),
+      refreshSenders(domainOf(mailbox.address)),
     ]);
     await done();
     return ok(t({ id: "admin.mailbox_saved", message: "Mailbox saved." }));
   },
 ]);
 
-const mailboxById = (id: string) => env.DB.prepare("SELECT * FROM mailboxes WHERE id = ?").bind(id).first<Mailbox>();
-
-/**
- * Whether a mailbox's mail goes out through Cloudflare or Amazon SES. Choosing SES also makes its address a sender there,
- * if it isn't one yet. Until SES has found the domain's DNS records, Cloudflare sends; then SES takes over by itself.
- */
-export const setMailboxRoute = serverAction([
-  adminOnly,
-  async (form: FormData): Promise<ActionResult<MailboxSending>> => {
-    const via = text(form, "send_via");
-    if (via !== "cloudflare" && via !== "ses") return fail(t({ id: "route.pick", message: "Choose Cloudflare or Amazon SES." }));
-    const mailbox = await mailboxById(text(form, "id"));
-    if (!mailbox) return fail(t({ id: "admin.mailbox_no_longer_exists", message: "This mailbox no longer exists." }));
-    let problem: string | null | undefined;
-    if (via === "ses") {
-      const sender = await senderFor(mailbox.address, mailbox.display_name);
-      if ("error" in sender) return fail(sender.error);
-      problem = sender.problem;
-    }
-    await env.DB.prepare("UPDATE mailboxes SET send_via = ? WHERE id = ?").bind(via, mailbox.id).run();
-    const data = await mailboxSending({ ...mailbox, send_via: via });
-    if (problem) return ok(noEvents(problem), { data });
-    return ok(
-      via === "cloudflare"
-        ? t({ id: "route.saved_cloudflare", message: `${mailbox.address} now sends through Cloudflare.` })
-        : data.status === "verified"
-          ? t({ id: "route.saved_ses", message: `${mailbox.address} now sends through Amazon SES.` })
-          : t({ id: "route.saved_pending", message: "Sender added. Now add its DNS records." }),
-      { data },
-    );
-  },
-]);
-
-/** Asks SES whether it has found the DNS records of a mailbox's domain. */
-export const checkMailboxSending = serverAction([
-  adminOnly,
-  async (id: string): Promise<ActionResult<MailboxSending>> => {
-    const mailbox = await mailboxById(String(id));
-    if (!mailbox) return fail(t({ id: "admin.mailbox_no_longer_exists", message: "This mailbox no longer exists." }));
-    try {
-      const creds = await sesCredentials();
-      if (!creds) return fail(t({ id: "route.needs_ses", message: "To send through Amazon SES, connect your SES account first." }));
-      await recheckDomain(creds, domainOf(mailbox.address).toLowerCase());
-    } catch (e) {
-      return fail(sesMessage(e));
-    }
-    const data = await mailboxSending(mailbox);
-    return ok(
-      data.status === "verified"
-        ? t({ id: "route.checked_verified", message: "Verified: Amazon SES can send for this domain." })
-        : t({ id: "senders.checked_pending", message: "Not verified yet. DNS changes can take a while; check again later." }),
-      { data },
-    );
-  },
-]);
-
 export const setMailboxMembers = serverAction([
-  adminOnly,
+  signedIn,
   async (form: FormData): Promise<ActionResult> => {
     const id = text(form, "id");
-    if (!(await mailboxExists(id))) return fail(t({ id: "admin.mailbox_no_longer_exists", message: "This mailbox no longer exists." }));
-    await env.DB.batch(memberStatements(id, form.getAll("members").map(String)));
+    const mailbox = await env.DB.prepare("SELECT address FROM mailboxes WHERE id=?").bind(id).first<Mailbox>();
+    if (!mailbox || !manages(mailbox.address)) return denied();
+    const members = form.getAll("members").map(String);
+    if (me().role !== "admin") {
+      const allowed = await domainMembers(me().managedDomain!);
+      const ids = new Set(allowed.map(u => u.id));
+      if (members.some(uid => !ids.has(uid))) return denied();
+    }
+    await env.DB.batch(memberStatements(id,members));
     return ok(t({ id: "admin.access_updated", message: "Access updated." }));
   },
 ]);
 
 export const deleteMailbox = serverAction([
-  adminOnly,
-  async (id: string, confirm: string, withSender = false): Promise<ActionResult> => {
+  signedIn,
+  async (id: string, confirm: string): Promise<ActionResult> => {
     const mailbox = await env.DB.prepare("SELECT * FROM mailboxes WHERE id = ?").bind(id).first<Mailbox>();
-    if (!mailbox) return fail(t({ id: "admin.mailbox_no_longer_exists", message: "This mailbox no longer exists." }));
+    if (!mailbox || !manages(mailbox.address)) return denied();
     if (confirm.trim().toLowerCase() !== mailbox.address.toLowerCase()) return fail(t({ id: "admin.type_exact_address_confirm", message: "Type the exact address to confirm." }));
-    // SES first: if it refuses, nothing is deleted, and it can be tried again (or without the sender).
-    const sender = withSender === true ? await senderByEmail(normalizeEmail(mailbox.address)) : null;
-    const problem = sender && (await releaseSender(sender, mailbox.id));
-    if (problem) return fail(problem);
     // Files first, then rows (messages, attachments and drafts cascade).
     for (const prefix of [`raw/${id}/`, `att/${id}/`, `bodies/${id}/`, `drafts/${id}/`]) {
       let cursor: string | undefined;
@@ -254,33 +195,66 @@ export const deleteMailbox = serverAction([
       } while (cursor);
     }
     await env.DB.batch([
+      env.DB.prepare("DELETE FROM senders WHERE email = ?").bind(mailbox.address),
       env.DB.prepare("DELETE FROM mailboxes WHERE id = ?").bind(id),
       env.DB.prepare("DELETE FROM api_key_grants WHERE target_type = 'mailbox' AND target_id = ?").bind(id),
-      ...(sender ? [env.DB.prepare("DELETE FROM senders WHERE id = ?").bind(sender.id)] : []),
     ]);
-    const done = sender
-      ? t({ id: "admin.mailbox_sender_deleted", message: `${mailbox.address} and its sender deleted.` })
-      : t({ id: "admin.mailbox_deleted", message: `${mailbox.address} deleted.` });
-    return ok(done, { redirect: "/admin/mailboxes" });
+    const done = t({ id: "admin.mailbox_deleted", message: `${mailbox.address} deleted.` });
+    return ok(done, { redirect: me().managedDomain ? "/domain" : "/admin/mailboxes" });
   },
 ]);
 
 /* ---------- Users ---------- */
 
+const managedDomain = (form: FormData) => env.DB.prepare("SELECT id,name FROM domains WHERE id=? AND active=1")
+  .bind(text(form,"managed_domain_id")).first<Domain>();
+
 export const createUserAction = serverAction([
-  adminOnly,
+  signedIn,
   async (form: FormData): Promise<ActionResult> => {
-    const email = text(form, "email").toLowerCase();
+    const global = me().role === "admin";
+    if (!global && !me().managedDomain) return denied();
+    const name = text(form,"name");
+    const contact = text(form,"email").toLowerCase();
+    const address = text(form,"address").toLowerCase();
+    const selected = form.getAll("mailboxes").map(String);
+    const role = text(form,"role");
     const password = String(form.get("password") ?? "");
-    const role = text(form, "role") === "admin" ? "admin" : "member";
-    if (!text(form, "name")) return fail(t({ id: "admin.enter_name", message: "Enter a name." }));
-    if (!isEmail(email)) return fail(t({ id: "admin.enter_valid_login_email", message: "Enter a valid login email." }));
-    if (password.length < 10) return fail(t({ id: "admin.password_needs_least_10", message: "The password needs at least 10 characters." }));
+    if (!global && (selected.length || (role && role !== "member") || form.has("can_campaign") || !address)) return denied();
+    if (!name) return fail(t({ id: "admin.enter_name", message: "Enter a name." }));
+    if (address && (!isEmail(address) || !LOCAL_RE.test(address.split("@")[0]) || !manages(address) || !(await isDomainActive(domainOf(address))))) return denied();
+    const domain = role === "domain" ? await managedDomain(form) : null;
+    if (role === "domain" && (!domain || (address && domain.name !== domainOf(address)))) return denied();
+    const existing = !address && selected.length === 1 ?
+      await env.DB.prepare("SELECT address FROM mailboxes WHERE id=?").bind(selected[0]).first<Mailbox>() : null;
+    const email = contact || address || existing?.address || "";
+    if (!isEmail(email)) return fail(t({ id:"admin.loginNeeded",message:"Enter a login email, create a mailbox or select one mailbox." }));
+    if (password ? password.length < 10 : !contact || contact === address || contact === existing?.address)
+      return fail(t({ id:"admin.needPassword",message:"Enter at least 10 characters or provide a separate email for password delivery." }));
     if (await env.DB.prepare("SELECT 1 FROM users WHERE email = ?").bind(email).first()) return fail(t({ id: "admin.someone_already_signs_email", message: "Someone already signs in with that email." }));
-    const id = await createUser({ email, name: text(form, "name"), password, role });
+    if (address && await env.DB.prepare("SELECT 1 FROM mailboxes WHERE address=?").bind(address).first())
+      return fail(t({ id:"admin.mailbox_exists",message:`${address} already exists.` }));
+    const id = newId();
+    const mid = newId();
+    const secret = password || crypto.randomUUID();
+    const hash = await hashPassword(secret);
+    // A failed delivery must not leave an inaccessible account or mailbox behind.
+    if (!password) {
+      const source = me().managedDomain || domain?.name || (address && domainOf(address)) ||
+        await env.DB.prepare("SELECT name FROM domains WHERE active=1 ORDER BY name LIMIT 1").first<string>("name");
+      try {
+        if (!source || !(await isDomainActive(source))) throw new Error();
+        await env.EMAIL.send({from: `noreply@${source}`, to: email, subject: "Your GentleMail account",
+          text: `Sign in to GentleMail as ${email} with this random password: ${secret}\nChange it under Security after signing in.`});
+      } catch {
+        return fail(t({id:"admin.delivery",message:"Could not send the password. Check Cloudflare sending or set a password manually."}));
+      }
+    }
     await env.DB.batch([
-      env.DB.prepare("UPDATE users SET can_campaign = ? WHERE id = ?").bind(form.get("can_campaign") ? 1 : 0, id),
-      ...(role === "member" ? accessStatements(id, form.getAll("mailboxes").map(String)) : []),
+      env.DB.prepare(`INSERT INTO users (id,email,name,password_hash,role,created_at,can_campaign,managed_domain_id)
+        VALUES (?,?,?,?,?,?,?,?)`).bind(id,email,name,hash,role === "admin" ? "admin" : "member",now(),!domain && form.has("can_campaign") ? 1 : 0, domain?.id ?? null),
+      ...(address ? mailboxStatements(mid,address,name) : []),
+      ...(role !== "admin" && !domain ? accessStatements(id, address ? [...selected,mid] : selected) : []),
     ]);
     return ok(t({ id: "admin.user_added", message: `${text(form, "name")} added.` }));
   },
@@ -300,10 +274,13 @@ export const updateUserAction = serverAction([
     if (password && password.length < 10) return fail(t({ id: "admin.new_password_needs_least", message: "The new password needs at least 10 characters." }));
     const role = isSelf ? user.role : text(form, "role") === "admin" ? "admin" : "member";
 
+    const domain = !isSelf && text(form,"role") === "domain" ? await managedDomain(form) : null;
+    if (!isSelf && text(form,"role") === "domain" && !domain) return denied();
     const stmts = [
-      env.DB.prepare("UPDATE users SET name = ?, email = ?, role = ?, can_campaign = ? WHERE id = ?").bind(text(form, "name"), email, role, form.get("can_campaign") ? 1 : 0, id),
+      env.DB.prepare("UPDATE users SET name = ?, email = ?, role = ?, managed_domain_id = ?, can_campaign = ? WHERE id = ?").bind(text(form, "name"), email, role, domain?.id ?? null, !domain && form.get("can_campaign") ? 1 : 0, id),
     ];
     if (password) {
+      stmts.push(env.DB.prepare("DELETE FROM login_challenges WHERE user_id=?").bind(id));
       stmts.push(env.DB.prepare("UPDATE users SET password_hash = ? WHERE id = ?").bind(await hashPassword(password), id));
       // Whoever knew the old password may be signed in or have connected an assistant: both end.
       // Your own password: every session but this one.
@@ -311,7 +288,7 @@ export const updateUserAction = serverAction([
       const keep = isSelf ? await currentSessionId(requestInfo.request) : null;
       stmts.push(env.DB.prepare("DELETE FROM sessions WHERE user_id = ? AND id IS NOT ?").bind(id, keep));
     }
-    if (role === "member") stmts.push(...accessStatements(id, form.getAll("mailboxes").map(String)));
+    stmts.push(...accessStatements(id, role === "member" && !domain ? form.getAll("mailboxes").map(String) : []));
     try {
       await env.DB.batch(stmts);
     } catch {

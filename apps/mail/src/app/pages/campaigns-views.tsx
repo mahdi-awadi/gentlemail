@@ -192,13 +192,12 @@ export const problemText = (p: SendProblem) =>
     no_match: t({ id: "campaigns.problem_match", message: "Nobody matches these conditions." }),
     condition_incomplete: t({ id: "campaigns.problem_condition", message: "Give every condition a value, or remove it." }),
     condition_field_gone: t({ id: "campaigns.problem_condition_gone", message: "Remove the conditions on fields these lists don't have, or choose a list that has them." }),
-    no_sender: t({ id: "campaigns.problem_sender", message: "Choose who it's from: a sender verified in Amazon SES." }),
+    no_delivery: t({id:"campaigns.noDelivery",message:"Configure the CAMPAIGN_DELIVERY service binding to send campaigns."}),
+    no_sender: t({ id: "campaigns.problem_sender", message: "Choose who it's from: a sender on an active domain." }),
     no_reply: t({ id: "campaigns.problem_reply", message: "Choose the mailbox replies go to." }),
     no_subject: t({ id: "campaigns.problem_subject", message: "Give every language version a subject." }),
     no_content: t({ id: "campaigns.problem_content", message: "Write the message of every language version." }),
     no_postal_address: t({ id: "campaigns.problem_address", message: "An admin adds your postal address in Campaigns → Settings → Sending: every campaign shows it." }),
-    no_ses: t({ id: "campaigns.problem_ses", message: "An admin connects Amazon SES in Campaigns → Settings: campaigns are sent through it." }),
-    no_reports: t({ id: "campaigns.problem_reports", message: "Bounce reports are missing in Amazon SES: an admin sets them up again in Campaigns → Settings." }),
   })[p];
 
 export type CampaignProgressProps = {
@@ -226,7 +225,7 @@ export type CampaignProgressProps = {
 /** Why a campaign stopped by itself, as people read it. */
 export const stoppedText = (reason: string) =>
   ({
-    not_connected: t({ id: "campaigns.stopped_ses", message: "Amazon SES isn't ready to send (not connected, the sender isn't verified, or AWS paused the account). Resume once it's fixed." }),
+    not_connected: t({ id: "campaigns.stopped_delivery", message: "Campaign delivery is unavailable. Resume once the service is connected." }),
     no_sender: t({ id: "campaigns.stopped_sender", message: "Its sender is no longer verified. Resume once it is." }),
     no_reply: t({ id: "campaigns.stopped_reply", message: "Its Reply-To mailbox was deleted. Duplicate the campaign to choose another." }),
     no_postal_address: t({ id: "campaigns.stopped_address", message: "The postal address was removed from Campaigns → Settings → Sending. Resume once it's back." }),
@@ -299,7 +298,7 @@ export function CampaignProgress({ p, status }: { p: CampaignProgressProps; stat
       )}
       {p.unknown > 0 && (
         <p className="mt-2 text-xs text-muted-foreground">
-          {t({ id: "campaigns.unknown_hint", message: "Not sure it went: sending was interrupted between handing the email to Amazon SES and recording it. They are never sent it again, so nobody gets it twice." })}
+          {t({ id: "campaigns.unknown_hint", message: "Not sure it went: sending was interrupted between handing the email to the delivery service and recording it. They are never sent it again, so nobody gets it twice." })}
         </p>
       )}
       {p.languages.length > 1 && (

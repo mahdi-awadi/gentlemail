@@ -7,15 +7,9 @@ import { SignatureFields } from "@/app/components/signature-fields";
 import { Button } from "@/app/components/ui/button";
 import { Input } from "@/app/components/ui/input";
 import { Switch } from "@/app/components/ui/switch";
-import { plural, t } from "@lingui/core/macro";
+import { t } from "@lingui/core/macro";
 
-/*
- * Admin → Mailboxes → Manage: a mailbox's tabs. Each form saves only what its tab shows. Sending is
- * components/mailbox-route.tsx. Props only, for stories.
- */
-
-/** Each its own address: Details (/admin/mailboxes/:id), Signature, Access, Sending. */
-export type AdminMailboxTab = "details" | "signature" | "access" | "sending";
+export type AdminMailboxTab = "details" | "signature" | "access";
 
 export function AdminMailboxTabs({ id, tab, members }: { id: string; tab: AdminMailboxTab; /** People given access, admins aside. */ members: number }) {
   const base = `/admin/mailboxes/${id}`;
@@ -27,7 +21,6 @@ export function AdminMailboxTabs({ id, tab, members }: { id: string; tab: AdminM
         { href: base, label: t({ id: "admin.details", message: "Details" }), active: tab === "details" },
         { href: `${base}/signature`, label: t({ id: "admin.signature", message: "Signature" }), active: tab === "signature" },
         { href: `${base}/access`, label: t({ id: "admin.access", message: "Access" }), count: members, active: tab === "access" },
-        { href: `${base}/sending`, label: t({ id: "admin.sending", message: "Sending" }), active: tab === "sending" },
       ]}
     />
   );
@@ -39,16 +32,12 @@ export function MailboxDetailsView({
   address,
   name,
   active,
-  sender,
 }: {
   id: string;
   address: string;
   name: string;
   active: boolean;
-  /** Its address is a sender in Amazon SES: how many lists and unfinished campaigns use it, and whether SES loses the domain with it. */
-  sender: { uses: number; lastOnDomain: boolean } | null;
 }) {
-  const domain = address.slice(address.lastIndexOf("@") + 1);
   return (
     <div className="grid gap-6">
       <Section raised title={t({ id: "admin.details", message: "Details" })}>
@@ -81,19 +70,6 @@ export function MailboxDetailsView({
           action={deleteMailbox}
           args={[id]}
           confirmText={address}
-          option={
-            sender
-              ? {
-                  label: t({ id: "admin.delete_sender", message: "Remove its sender from Amazon SES too" }),
-                  hint: sender.uses
-                    ? t({ id: "admin.delete_sender_used", message: plural(sender.uses, { one: "# list or campaign uses it, and would lose its sender.", other: "# lists and campaigns use it, and would lose their sender." }) })
-                    : sender.lastOnDomain
-                      ? t({ id: "admin.delete_sender_domain", message: `Nothing else sends from ${domain}: the domain is removed from SES as well.` })
-                      : t({ id: "admin.delete_sender_kept", message: `${domain} itself stays in SES.` }),
-                  defaultChecked: !sender.uses,
-                }
-              : undefined
-          }
         />
       </Section>
     </div>

@@ -1,3 +1,4 @@
+import { campaignsConfigured } from "./send";
 import { env } from "cloudflare:workers";
 import { type Pace, type PaceSettings, readPaceSettings } from "./campaign-pace";
 import { type Condition, conditionsOf, fieldsOf, kindOf, usable } from "./campaign-conditions";
@@ -5,8 +6,6 @@ import { countRecipients } from "./campaign-recipients";
 import { copyHeaderImage, isUploadedImage } from "./campaign-image";
 import { readyTemplate } from "./campaign-templates";
 import { type Locale, isLocale } from "./i18n";
-import { sesEvents } from "./senders";
-import { sesAccount } from "./ses";
 import { newId, now } from "./util";
 
 /*
@@ -115,12 +114,12 @@ export async function listCampaigns(page: number) {
 
 /** Whether a person may send campaigns from a sender `s`: not from a mailbox's own address unless they can open that mailbox. Binds: admin (1 or 0), user id. */
 const MAY_SEND_FROM = `(s.for_mailbox = 0 OR ? = 1 OR EXISTS (
-  SELECT 1 FROM mailboxes m JOIN mailbox_members mm ON mm.mailbox_id = m.id WHERE m.address = s.email COLLATE NOCASE AND mm.user_id = ?))`;
+  SELECT 1 FROM mailboxes m JOIN effective_members mm ON mm.mailbox_id = m.id WHERE m.address = s.email COLLATE NOCASE AND mm.user_id = ?))`;
 
 type Who = { id: string; role: string };
 const asBinds = (u: Who) => [u.role === "admin" ? 1 : 0, u.id] as const;
 
-/** Senders verified in SES that this person may use, the only ones a campaign can go out from. */
+/** Senders verified in Cloudflare that this person may use, the only ones a campaign can go out from. */
 export async function verifiedSenders(user: Who) {
   const { results } = await env.DB.prepare(`SELECT s.id, s.email, s.name FROM senders s WHERE s.status = 'verified' AND ${MAY_SEND_FROM} ORDER BY s.email`)
     .bind(...asBinds(user))
@@ -289,10 +288,8 @@ export type SendProblem =
   | "no_reply"
   | "no_subject"
   | "no_content"
-  | "no_postal_address"
-  | "no_ses"
-  /** The bounce reports are gone from SES: nothing is sent without them. */
-  | "no_reports";
+  | "no_delivery"
+  | "no_postal_address";
 
 /** What stops this campaign from being sent, in the order to fix it. Empty when it's ready. */
 export async function sendProblems(c: CampaignRow, settings?: CampaignSettings): Promise<{ problems: SendProblem[]; recipients: number }> {
@@ -321,9 +318,7 @@ export async function sendProblems(c: CampaignRow, settings?: CampaignSettings):
   if (!versions.length || versions.some((v) => !v.subject.trim())) problems.push("no_subject");
   if (!versions.length || versions.some((v) => !v.text.trim() && !/<img\b/i.test(v.html))) problems.push("no_content");
   if (!s.postalAddress.trim()) problems.push("no_postal_address");
-  const ses = await sesAccount();
-  if (!ses || !ses.sendingEnabled) problems.push("no_ses");
-  else if ((await sesEvents())?.lost) problems.push("no_reports");
+  if (!campaignsConfigured()) problems.push("no_delivery");
   return { problems, recipients };
 }
 

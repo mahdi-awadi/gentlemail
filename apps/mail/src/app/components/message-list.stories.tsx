@@ -125,20 +125,3 @@ export const SelectedOnPhone: Story = {
     for (const name of ["Archive", "Spam", "Trash"]) await expect(canvas.getAllByRole("button", { name })[0]).toBeVisible();
   },
 };
-
-/** Sent through different routes: a badge for Amazon SES, and for Cloudflare when SES couldn't. None for the usual way. */
-export const SentRoutes: Story = {
-  args: {
-    folder: "sent",
-    items: [
-      thread(0, { folder: "sent", sentVia: "ses" }),
-      thread(1, { folder: "sent", sentVia: "cloudflare", fellBack: true, attachments: true }),
-      thread(2, { folder: "sent", sentVia: "cloudflare" }),
-    ],
-  },
-  play: async ({ canvasElement }) => {
-    const c = within(canvasElement);
-    await expect(c.getAllByText("Sent through Amazon SES")).toHaveLength(1);
-    await expect(c.getAllByText("Sent through Cloudflare: Amazon SES couldn't")).toHaveLength(1);
-  },
-};

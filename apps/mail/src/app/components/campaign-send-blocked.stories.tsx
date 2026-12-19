@@ -10,7 +10,7 @@ const meta = {
   args: {
     reasons: [
       { problem: "no_lists", text: "Choose at least one list." },
-      { problem: "no_sender", text: "Choose who it's from: a sender verified in Amazon SES." },
+      { problem: "no_sender", text: "Choose who it's from: a sender on an active domain." },
       { problem: "no_postal_address", text: "An admin adds your postal address in Campaigns → Settings → Sending: every campaign shows it." },
     ],
   },

@@ -1,15 +1,13 @@
+import { blockedAmong } from "./do-not-send";
+import { asciiAddress } from "./util";
 import { env, waitUntil } from "cloudflare:workers";
 import { type Mailbox, type MessageRow, domainOf, getHtmlBody, isDomainActive, parseAddrs } from "./db";
-import { blockedAmong } from "./do-not-send";
-import { sendMailboxWithSes } from "./route";
-import type { FallbackReason } from "./send-errors";
 import { hasSignature, outgoingSignature } from "./signature";
 import { resolveThreadId } from "./threads";
 import { emitMessageEvent } from "./webhooks";
 import {
   type Addr,
   D1_TEXT_LIMIT,
-  asciiAddress,
   byteLength,
   escapeHtml,
   formatAddr,
@@ -148,38 +146,6 @@ function buildQuote(original: MessageRow, mode: "reply" | "forward", origHtml: s
   };
 }
 
-/** Cloudflare Email Sending: the route of every mailbox, unless it's set to SES. */
-async function sendWithCloudflare(
-  { mailbox, to, cc, bcc }: SendInput,
-  { subject, text, html, headers, files }: { subject: string; text: string; html: string; headers: Record<string, string>; files: OutgoingFile[] },
-): Promise<EmailSendResult> {
-  try {
-    return await env.EMAIL.send({
-      from: { email: mailbox.address, name: mailbox.display_name },
-      to: to.map(toApi),
-      cc: cc.length ? cc.map(toApi) : undefined,
-      bcc: bcc.length ? bcc.map(toApi) : undefined,
-      subject,
-      text,
-      html,
-      headers: Object.keys(headers).length ? headers : undefined,
-      attachments: files.length
-        ? files.map((f) => {
-            // The bytes themselves: given text, the email service attaches that text, so base64 arrives as a
-            // broken file. As a Uint8Array: local development can't pass an ArrayBuffer on.
-            const file = { filename: f.filename, type: f.type || "application/octet-stream", content: new Uint8Array(f.content) };
-            return f.contentId
-              ? { ...file, disposition: "inline" as const, contentId: f.contentId }
-              : { ...file, disposition: "attachment" as const };
-          })
-        : undefined,
-    });
-  } catch (e: any) {
-    console.error("send failed", e?.code, e?.message);
-    throw new SendError(e?.message ?? "Sending failed", e?.code);
-  }
-}
-
 export async function sendMail(input: SendInput): Promise<string> {
   const { mailbox, original, mode } = input;
   const recipients = [...input.to, ...input.cc, ...input.bcc];
@@ -188,11 +154,9 @@ export async function sendMail(input: SendInput): Promise<string> {
   }
   if (!recipients.length) throw new SendError("Add at least one recipient.");
   if (recipients.length > 50) throw new SendError("Maximum 50 recipients per email.");
-  // Before any route: an address that bounced isn't tried again, through SES or through Cloudflare instead.
-  if (mailbox.send_via === "ses") {
-    const blocked = await blockedAmong(recipients.flatMap((a) => [a.address, asciiAddress(a.address)]));
-    if (blocked.size) throw new SendError(`On the do-not-send list: ${[...blocked].join(", ")}`, "recipient_blocked");
-  }
+
+  const blocked = await blockedAmong(recipients.flatMap(a => [a.address, asciiAddress(a.address)]));
+  if (blocked.size) throw new SendError(`On the do-not-send list: ${[...blocked].join(", ")}`, "recipient_blocked");
 
   const sig = input.includeSignature && hasSignature(mailbox) ? await outgoingSignature(mailbox) : null;
   const files = [...input.files, ...(sig?.files ?? [])];
@@ -247,32 +211,32 @@ export async function sendMail(input: SendInput): Promise<string> {
     headers["References"] = refs.slice(-1900);
   }
 
-  const subject = input.subject || "(no subject)";
-  let messageId: string | null = null;
-  let sentVia: "cloudflare" | "ses" = "cloudflare";
-  let fallbackReason: FallbackReason | null = null;
-  if (mailbox.send_via === "ses") {
-    const r = await sendMailboxWithSes(
-      { from: { address: mailbox.address, name: mailbox.display_name }, to: input.to, cc: input.cc, bcc: input.bcc, subject, text, html, headers, files },
-      domainOf(mailbox.address),
-      // All of it, the quoted message and the signature included: that's what has to fit in memory.
-      sizeOf(files) + byteLength(text) + byteLength(html),
-    );
-    if (r.ok) {
-      sentVia = "ses";
-      messageId = r.messageId;
-    } else if (r.fallback) {
-      console.warn("SES couldn't send, Cloudflare does", r.fallback, r.message);
-      fallbackReason = r.fallback;
-    } else if (r.uncertain) {
-      console.error("SES may have sent a message", r.message);
-      throw new SendError("The connection to Amazon SES broke: this message may have been sent. Check with a recipient before sending it again.", "send_uncertain");
-    } else {
-      console.error("SES refused a message", r.message);
-      throw new SendError(`Amazon SES refused this message: ${r.message}`, "message_rejected");
-    }
+  let result: EmailSendResult;
+  try {
+    result = await env.EMAIL.send({
+      from: { email: mailbox.address, name: mailbox.display_name },
+      to: input.to.map(toApi),
+      cc: input.cc.length ? input.cc.map(toApi) : undefined,
+      bcc: input.bcc.length ? input.bcc.map(toApi) : undefined,
+      subject: input.subject || "(no subject)",
+      text,
+      html,
+      headers: Object.keys(headers).length ? headers : undefined,
+      attachments: files.length
+        ? files.map((f) => {
+            // The bytes themselves: given text, the email service attaches that text, so base64 arrives as a
+            // broken file. As a Uint8Array: local development can't pass an ArrayBuffer on.
+            const file = { filename: f.filename, type: f.type || "application/octet-stream", content: new Uint8Array(f.content) };
+            return f.contentId
+              ? { ...file, disposition: "inline" as const, contentId: f.contentId }
+              : { ...file, disposition: "attachment" as const };
+          })
+        : undefined,
+    });
+  } catch (e: any) {
+    console.error("send failed", e?.code, e?.message);
+    throw new SendError(e?.message ?? "Sending failed", e?.code);
   }
-  if (sentVia === "cloudflare") messageId = stripBrackets((await sendWithCloudflare(input, { subject, text, html, headers, files }))?.messageId);
 
   // Store a copy in "sent". The email is already gone: the copy must fit its row whatever
   // the script (D1 counts bytes), so large HTML goes to storage, as for received mail.
@@ -298,13 +262,13 @@ export async function sendMail(input: SendInput): Promise<string> {
     env.DB.prepare(
       `INSERT INTO messages (id, mailbox_id, thread_id, folder, direction, message_id, in_reply_to, references_hdr,
         from_addr, from_name, to_json, cc_json, bcc_json, subject, snippet, text_body, html_body, html_key,
-        size, has_attachments, is_read, date, created_at, sent_via, fallback_reason)
-       VALUES (?, ?, ?, 'sent', 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+        size, has_attachments, is_read, date, created_at, sent_via)
+       VALUES (?, ?, ?, 'sent', 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 'cloudflare')`,
     ).bind(
       id,
       mailbox.id,
       threadId,
-      messageId,
+      stripBrackets(result?.messageId),
       stripBrackets(headers["In-Reply-To"]),
       headers["References"] ?? null,
       mailbox.address.toLowerCase(),
@@ -321,8 +285,6 @@ export async function sendMail(input: SendInput): Promise<string> {
       files.some((f) => !f.contentId) ? 1 : 0,
       ts,
       ts,
-      sentVia,
-      fallbackReason,
     ),
   ];
 
