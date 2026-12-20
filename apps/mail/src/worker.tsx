@@ -215,6 +215,8 @@ const app = defineApp([
   ]),
 ]);
 
+import { forwardCopy } from "./lib/forward-copy";
+
 /**
  * Worker entrypoint: HTTP goes to the rwsdk app, inbound mail (Email Routing
  * catch-all → this Worker) is parsed and stored in D1 + R2.
@@ -227,7 +229,9 @@ export default class MailWorker extends WorkerEntrypoint<Env> {
       console.error("inbound mail failed", err);
       // Temporary failure → sending server will retry later.
       message.setReject("451 4.3.0 Temporary failure, please retry");
+      return;
     }
+    await forwardCopy(message, (this.env as { FORWARD_COPIES?: string }).FORWARD_COPIES);
   }
 
   /** Cron (every minute): retry due webhook deliveries; every 5 minutes, wake campaigns whose next batch is overdue; once an hour, purge old spam, uploads no draft holds, expired sign-in tokens, unclicked list confirmations and old rate counts, and once a day look for a new GentleMail. */
