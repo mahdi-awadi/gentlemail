@@ -9,7 +9,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
-	"name": "my-gentlemail", // ◆ Worker name (also the Email Routing catch-all target)
+	"name": "gentlemail", // ◆ Worker name (also the Email Routing catch-all target)
 	"main": "src/worker.tsx",
 	"compatibility_date": "2026-08-01",
 	"compatibility_flags": [
@@ -22,12 +22,15 @@
 		"enabled": true
 	},
 	// ◆ Hostname(s) the webmail is served on. Uncomment to use your own:
-	// "routes": [{ "pattern": "mail.example.com", "custom_domain": true }],
+	"routes": [{ "pattern": "webmail.tgate.cloud", "custom_domain": true }],
+	"workers_dev": false,
+	"preview_urls": false,
 	// All mail, mailboxes, users and sessions
 	"d1_databases": [
 		{
 			"binding": "DB",
 			"database_name": "gentlemail",
+			"database_id": "a9d4d353-6072-4cc0-b89f-bfc524cd8e60",
 			"migrations_dir": "migrations"
 		}
 	],
@@ -82,7 +85,7 @@
 		// ◆ Optional: Cloudflare Turnstile site key for public subscribe pages (with the TURNSTILE_SECRET_KEY secret). Empty = off.
 		"TURNSTILE_SITE_KEY": "",
 		// ◆ Public address of the app, used for links in webhook payloads. Empty = links are relative.
-		"PUBLIC_URL": "",
+		"PUBLIC_URL": "https://webmail.tgate.cloud",
 		// ◆ Name shown in the UI and browser tab
 		"APP_NAME": "GentleMail",
 		// ◆ Optional: move mail to spam when Cloudflare's spam score (X-Cf-Spamh-Score) reaches this value. Empty = off.
